@@ -79,7 +79,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.2.0_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.2.1_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。
@@ -87,7 +87,7 @@ cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 
 ## 已知限制 / 下一步
 
-- **站点接口需真站联调**：`evanone.com` 目前返回 Cloudflare 525，账号登录、余额、Key 列表逻辑按 New API 体系实现并用本地 Mock 服务器测过（`/api/user/login`、`/api/user/self`、`/api/token/`），真站若字段有差异需按实际返回微调（解析层已做容错：`data.access_token`、`data.items` / `data` 数组等）。
+- **站点接口已核对（2026-12-25）**：`evanone.com` 为 New API（`v1.0.0-rc.53`），`/api/status` 显示 `server_address=https://api.evanone.com`、`quota_per_unit=500000`（余额换算与默认地址一致）、`password_login_encryption_enabled=false`。`POST /api/user/login` 错误密码返回 HTTP 200 + `{success:false,message}`，与解析逻辑一致；登录 / Key 列表 / 模型拉取同时用本地 Mock 服务器测过。登录成功后的真实返回（access_token 或 session cookie）待用有效账号再确认一次。
 - **默认接口地址**：`https://api.evanone.com` 与 `https://api.evanone.com/v1` 为占位默认值，可在「接入地址与模型映射」修改。
 - **Codex 模型目录**：只写默认 `model`，不伪造 `model_catalog_json`（其 schema 随版本变化，交给 Codex 自己或 Codex++ 生成）。
 - **Claude 桌面版**：只处理 Windows 的 `Claude-3p`（3p 第三方推理）目录；登录态/账号模式（1p）不在本工具范围内。

@@ -655,3 +655,17 @@ fn detect_real_home_snapshot() {
         );
     }
 }
+
+/// 用与产品完全相同的 Agent 访问真实 HTTPS，确认 TLS 后端生效（需联网）：
+/// cargo test https_smoke -- --ignored --nocapture
+#[test]
+#[ignore]
+fn https_smoke_works() {
+    let r = crate::net::agent()
+        .get("https://rsproxy.cn/index/config.json")
+        .call();
+    match r {
+        Ok(resp) => println!("https ok, status={}", resp.status()),
+        Err(e) => panic!("https request failed: {e}"),
+    }
+}

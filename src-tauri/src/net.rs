@@ -1,10 +1,15 @@
 use crate::fsutil::mask;
 use crate::model::*;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
-fn agent() -> ureq::Agent {
+/// 注意：ureq 的 native-tls 特性不会自动生效，必须显式把 TlsConnector 交给 Agent，
+/// 否则所有 https 请求都会报 "no TLS backend is configured"。
+pub(crate) fn agent() -> ureq::Agent {
+    let tls = native_tls::TlsConnector::new().expect("初始化系统 TLS 失败");
     ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(tls))
         .timeout_connect(Duration::from_secs(8))
         .timeout(Duration::from_secs(20))
         .build()
