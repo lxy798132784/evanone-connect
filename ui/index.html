@@ -7,16 +7,51 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="wrap">
-    <header class="top">
+  <div class="app-shell">
+    <aside class="sidebar">
       <div class="brand">
         <img class="logo" src="assets/symbol.svg" alt="Evanone" />
         <div class="brand-text">
           <div class="brand-name">Evanone <em>Connect</em></div>
-          <div class="brand-sub">把 evanone 的 Key 一键接入本地的 AI 编程工具 · 支持 CLI 与桌面版</div>
+          <div class="brand-sub">一键接入本地 AI 工具</div>
         </div>
       </div>
-      <div class="top-tools">
+
+      <nav class="side-nav" aria-label="配置导航">
+        <div class="nav-label">配置流程</div>
+        <button class="nav-item on" data-nav="connect" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7a4 4 0 1 1-5.65 5.65L3 19v2h2l1-1h2l1-1h2l2.35-2.35A4 4 0 0 1 15 7z"/><circle cx="15.5" cy="8.5" r=".8" fill="currentColor"/></svg>
+          <span class="nav-text">连接与 Key</span>
+          <span class="nav-dot" id="navKeyDot" title="Key 就绪状态"></span>
+        </button>
+        <button class="nav-item" data-nav="models" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>
+          <span class="nav-text">模型列表</span>
+          <span class="nav-count" id="navModelCount">0</span>
+        </button>
+        <button class="nav-item" data-nav="targets" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span class="nav-text">目标应用</span>
+          <span class="nav-count" id="navTargetCount">0</span>
+        </button>
+
+        <div class="nav-label sep">管理与回滚</div>
+        <button class="nav-item" data-nav="advanced" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+          <span class="nav-text">高级设置</span>
+        </button>
+        <button class="nav-item" data-nav="history" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>
+          <span class="nav-text">导入记录</span>
+          <span class="nav-count" id="navHistoryCount">0</span>
+        </button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="safe-note">
+          <strong>安全写入</strong>
+          <span>只改 Evanone 条目 · 自动备份</span>
+        </div>
         <div class="home-chip" id="homeChip" title="配置主目录"></div>
         <button id="themeToggle" class="theme-btn" type="button" title="切换浅色 Warm Paper / 深色 Dark Lab">
           <svg class="ico-moon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -24,94 +59,164 @@
           <span id="themeLabel">深色</span>
         </button>
       </div>
-    </header>
+    </aside>
 
-    <section class="card">
-      <div class="sec-head">
-        <span class="sec-no">01</span>
-        <h2>连接 evanone</h2>
-        <div class="mode-switch" id="modeSwitch">
-          <button data-mode="account" type="button">账号登录本站</button>
-          <button data-mode="manual" type="button">手动粘贴 Key</button>
+    <main class="main">
+      <header class="main-head">
+        <div class="main-head-text">
+          <h1 id="viewTitle">连接 evanone</h1>
+          <p id="viewSub" class="view-sub">登录本站账号自动选择 Key，或直接粘贴已有 API Key</p>
         </div>
-      </div>
+        <div class="head-status">
+          <span class="hstat" id="statusKey"><i class="dot"></i><span id="statusKeyText">Key 未填写</span></span>
+          <span class="hstat" id="statusModels">模型 0</span>
+        </div>
+      </header>
 
-      <div id="accountPane" hidden>
-        <div class="acc-grid">
-          <label class="wide">站点地址<input id="siteBase" type="text" spellcheck="false" placeholder="https://evanone.com" /></label>
-          <label>账号<input id="accUser" type="text" spellcheck="false" autocomplete="username" placeholder="邮箱或用户名" /></label>
-          <label>密码<input id="accPass" type="password" autocomplete="current-password" placeholder="密码" /></label>
-        </div>
-        <div class="acc-row">
-          <button id="loginBtn" class="btn grad" type="button">登录本站</button>
-          <button id="logoutBtn" class="btn" type="button" hidden>退出登录</button>
-          <span class="acc-note" id="accNote">登录后自动读取账号下的 API Key 与余额，密码不会保存</span>
-        </div>
-        <div class="acc-result" id="accResult" hidden></div>
-      </div>
+      <div class="main-scroll" id="mainScroll">
+        <!-- 01 连接与 Key -->
+        <section class="view-panel" data-panel="connect">
+          <div class="card form-card">
+            <div class="card-bar">
+              <span class="card-label">凭证来源</span>
+              <div class="mode-switch" id="modeSwitch">
+                <button data-mode="account" type="button">账号登录本站</button>
+                <button data-mode="manual" type="button">手动粘贴 Key</button>
+              </div>
+            </div>
 
-      <div id="manualPane">
-        <div class="key-row">
-          <div class="key-field">
-            <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-            <button id="toggleKey" class="mini" type="button">显示</button>
+            <div id="accountPane" hidden>
+              <div class="acc-grid">
+                <label class="wide">站点地址<input id="siteBase" type="text" spellcheck="false" placeholder="https://evanone.com" /></label>
+                <label>账号<input id="accUser" type="text" spellcheck="false" autocomplete="username" placeholder="邮箱或用户名" /></label>
+                <label>密码<input id="accPass" type="password" autocomplete="current-password" placeholder="密码" /></label>
+              </div>
+              <div class="acc-row">
+                <button id="loginBtn" class="btn grad" type="button">登录本站</button>
+                <button id="logoutBtn" class="btn" type="button" hidden>退出登录</button>
+                <span class="acc-note" id="accNote">登录后自动读取账号下的 API Key 与余额，密码不会保存</span>
+              </div>
+              <div class="acc-result" id="accResult" hidden></div>
+            </div>
+
+            <div id="manualPane">
+              <label class="field-label" for="key">API Key</label>
+              <div class="key-row">
+                <div class="key-field">
+                  <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+                  <button id="toggleKey" class="mini" type="button">显示</button>
+                </div>
+                <label class="checkbox-inline">
+                  <input id="rememberKey" type="checkbox" />
+                  <span>记住 Key</span>
+                </label>
+              </div>
+              <p class="field-help">填入 Key 后会自动拉取可用模型，并自动勾选本机已检测到的客户端。勾选「记住 Key」才会明文保存在本机。</p>
+            </div>
           </div>
-          <label class="checkbox-inline">
-            <input id="rememberKey" type="checkbox" />
-            <span>记住 Key（明文存在本机）</span>
-          </label>
+
+          <div class="tips-grid">
+            <div class="tip-item">
+              <div class="tip-title">桌面版与 CLI 都适配</div>
+              <div class="tip-text">自动识别 Claude 桌面版、Codex 桌面版 / Codex++ 等形态，无需手动找配置文件。</div>
+            </div>
+            <div class="tip-item">
+              <div class="tip-title">20 个客户端支持</div>
+              <div class="tip-text">Claude、Codex、CC Switch、WorkBuddy、OpenCode 等，在「目标应用」中查看。</div>
+            </div>
+            <div class="tip-item">
+              <div class="tip-title">随时可一键回滚</div>
+              <div class="tip-text">写入前自动备份并生成预览，确认无误后才落盘。</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 02 模型列表 -->
+        <section class="view-panel" data-panel="models" hidden>
+          <div class="toolbar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="modelSearch" type="text" placeholder="搜索模型名，如 claude、gpt、gemini…" />
+            </div>
+            <button id="modelOnlyEnabled" class="chip-btn" type="button">只看已启用</button>
+            <div class="toolbar-right">
+              <button id="enableAllModels" class="mini" type="button">全部启用</button>
+              <button id="disableAllModels" class="mini" type="button">全部停用</button>
+              <button id="fetchModelsBtn" class="btn small" type="button">获取模型列表</button>
+            </div>
+          </div>
+          <div class="models-meta"><span id="modelsInfo">填入 Key 后自动获取</span></div>
+          <div class="models" id="models"></div>
+        </section>
+
+        <!-- 03 目标应用 -->
+        <section class="view-panel" data-panel="targets" hidden>
+          <div class="toolbar wrap-toolbar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="targetSearch" type="text" placeholder="搜索应用名…" />
+            </div>
+            <div class="seg-filter" id="targetFilter">
+              <button data-filter="all" type="button">全部 <span id="tfAll">0</span></button>
+              <button data-filter="installed" class="on" type="button">已安装 <span id="tfInstalled">0</span></button>
+              <button data-filter="selected" type="button">已选 <span id="tfSelected">0</span></button>
+            </div>
+            <div class="toolbar-right">
+              <button id="selectInstalled" class="mini" type="button">勾选已安装</button>
+              <button id="clearTargets" class="mini" type="button">清空</button>
+            </div>
+          </div>
+          <div class="models-meta">
+            <span id="detectInfo"></span>
+            <span class="meta-dim">悬停卡片查看配置路径与详情</span>
+          </div>
+          <div class="targets" id="targets"></div>
+          <div class="planned" id="planned"></div>
+        </section>
+
+        <!-- 高级设置 -->
+        <section class="view-panel" data-panel="advanced" hidden>
+          <div class="card">
+            <div class="adv-note">以下参数已按 evanone 自动填好。留空的模型映射会在拉取模型列表后自动补全；只有需要自定义接口地址或强制指定默认模型时才需修改。</div>
+            <details class="adv" id="adv" open>
+              <summary>接口地址与模型映射 <span class="adv-sub">可选修改，自动保存</span></summary>
+              <div class="adv-grid">
+                <label>供应商显示名<input id="providerName" type="text" spellcheck="false" /></label>
+                <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则自动选择" spellcheck="false" list="modelOptions" /></label>
+                <label class="wide">Anthropic 接口地址（Claude Code / Claude 桌面版 / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
+                <label class="wide">OpenAI 接口地址（Codex）<input id="baseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
+                <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" list="modelOptions" /></label>
+                <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" list="modelOptions" /></label>
+                <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" list="modelOptions" /></label>
+                <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" list="modelOptions" /></label>
+                <label>Gemini 模型（可选）<input id="geminiModel" type="text" placeholder="GEMINI_MODEL，例如 gemini-2.5-pro" spellcheck="false" list="modelOptions" /></label>
+              </div>
+            </details>
+            <datalist id="modelOptions"></datalist>
+          </div>
+        </section>
+
+        <!-- 导入记录 -->
+        <section class="view-panel" data-panel="history" hidden>
+          <section class="history" id="history" hidden>
+            <div class="history-head">
+              <h3>最近的导入</h3>
+              <span>每次写入都会自动备份，可一键回滚</span>
+            </div>
+            <div id="historyList"></div>
+          </section>
+          <div class="empty-panel" id="historyEmpty" hidden>还没有导入记录。完成一次写入后，可在这里查看历史与回滚。</div>
+        </section>
+      </div>
+
+      <footer class="actionbar">
+        <div class="actions-text" id="actionText">还没有选择应用</div>
+        <div class="action-btns">
+          <button id="nextStepBtn" class="btn" type="button">下一步：模型列表</button>
+          <button id="previewBtn" class="primary" type="button" disabled>预览改动</button>
         </div>
-      </div>
-
-      <details class="adv" id="adv">
-        <summary>接入地址与模型映射 <span class="adv-sub">默认已填好，可修改</span></summary>
-        <div class="adv-grid">
-          <label>供应商显示名<input id="providerName" type="text" spellcheck="false" /></label>
-          <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则不改" spellcheck="false" list="modelOptions" /></label>
-          <label class="wide">Anthropic 接口地址（Claude Code / Claude 桌面版 / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
-          <label class="wide">OpenAI 接口地址（Codex）<input id="baseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
-          <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" list="modelOptions" /></label>
-          <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" list="modelOptions" /></label>
-          <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" list="modelOptions" /></label>
-          <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" list="modelOptions" /></label>
-          <label>Gemini 模型（可选）<input id="geminiModel" type="text" placeholder="GEMINI_MODEL，例如 gemini-2.5-pro" spellcheck="false" list="modelOptions" /></label>
-        </div>
-      </details>
-      <datalist id="modelOptions"></datalist>
-    </section>
-
-    <section class="card">
-      <div class="sec-head">
-        <span class="sec-no">02</span>
-        <h2>模型列表</h2>
-        <span class="sec-hint" id="modelsInfo">填入 Key 后自动获取；点一下模型即可启用 / 停用</span>
-        <button id="fetchModelsBtn" class="btn small" type="button">获取模型列表</button>
-      </div>
-      <div class="models" id="models"></div>
-    </section>
-
-    <section class="card">
-      <div class="sec-head">
-        <span class="sec-no">03</span>
-        <h2>选择要接入的应用</h2>
-        <span class="sec-hint" id="detectInfo"></span>
-      </div>
-      <div class="targets" id="targets"></div>
-      <div class="planned" id="planned"></div>
-    </section>
-
-    <section class="actions">
-      <div class="actions-text" id="actionText">还没有选择应用</div>
-      <button id="previewBtn" class="primary" type="button" disabled>预览改动</button>
-    </section>
-
-    <section class="history" id="history" hidden>
-      <div class="history-head">
-        <h3>最近的导入</h3>
-        <span>每次写入都会自动备份，可一键回滚</span>
-      </div>
-      <div id="historyList"></div>
-    </section>
+      </footer>
+    </main>
   </div>
 
   <div class="overlay" id="overlay" hidden>

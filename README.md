@@ -7,6 +7,12 @@
 
 ## 能力一览
 
+### 0. 界面布局（参考 cc-switch / Codex++）
+- **左侧固定步骤栏 + 右侧单工作区 + 底部固定操作栏**：依次分为「连接与 Key」「模型列表」「目标应用」「高级设置」「导入记录」五个面板，同一时间只展示一个任务，不再上下堆叠长页；「预览并导入」常驻窗口底部，随时可点。
+- **目标应用紧凑卡片**：默认展示「已安装」应用（可切「全部 / 已选」），带双字母图标、CLI / 桌面版形态标签；支持按名称搜索、「勾选已安装 / 清空」，长描述与写入路径收进卡片悬停提示。
+- **模型列表工具条**：支持按名称搜索、「只看已启用」、「全部启用 / 全部停用」。
+- **双主题**：默认 Dark Lab 深色，左侧栏底部按钮可切换 Warm Paper 浅色并记忆；窗口默认 `1180×820`（最小 `980×700`），窄屏自动折叠为图标栏或顶部横向标签。
+
 ### 1. 连接方式
 - **账号登录本站**：填站点地址（默认 `https://evanone.com`）、账号、密码 → 调 New API / One API 体系的 `POST /api/user/login`，再读 `GET /api/user/self` 与 `GET /api/token/`，展示用户名、余额、账号下的 API Key 列表（打码展示 `sk-e••••9f2c`），选中即用。密码不保存，Access Token 只在内存中。登录后出现「退出登录」按钮（登录按钮变为「重新登录」）：点击退出会立即清空内存中的 Access Token 与全部明文 Key、隐藏账号与 Key 面板，可重新登录或切回手动粘贴 Key。
 - **手动粘贴 Key**：第三方 Key + 自定义 Anthropic / OpenAI 接口地址，和 v0.1 一样可用；勾选「记住 Key」才会明文落盘。
@@ -96,7 +102,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.5.0_x64-setup.exe`（约 4 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.5.1_x64-setup.exe`（约 4 MB，currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

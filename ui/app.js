@@ -30,6 +30,42 @@ let saveTimer = null;
 let mode = "manual";
 let disabledModels = new Set();
 let account = { loggedIn: false, token: "", user: null, keys: [], keyIndex: -1 };
+let currentView = "connect";
+let modelQuery = "";
+let modelOnlyEnabled = false;
+let targetQuery = "";
+let targetFilter = "installed";
+
+const VIEW_META = {
+  connect: { title: "连接 evanone", sub: "登录本站账号自动选择 Key，或直接粘贴已有 API Key", next: "models", nextLabel: "下一步：模型列表" },
+  models: { title: "模型列表", sub: "点选要导入的模型，未启用的模型不会写入目标客户端", next: "targets", nextLabel: "下一步：目标应用" },
+  targets: { title: "目标应用", sub: "自动识别本机已安装的客户端与形态，支持桌面版与 CLI", next: null, nextLabel: "" },
+  advanced: { title: "高级设置", sub: "自定义接口地址与默认模型映射，通常保持默认即可", next: "targets", nextLabel: "返回目标应用" },
+  history: { title: "导入记录", sub: "每次导入自动生成备份事务，出现异常可一键回滚", next: "connect", nextLabel: "去配置 Key" },
+};
+
+function switchView(name) {
+  if (!VIEW_META[name]) return;
+  currentView = name;
+  const meta = VIEW_META[name];
+  $$(".nav-item[data-nav]").forEach((b) => {
+    const on = b.dataset.nav === name;
+    b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  $$(".view-panel[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== name));
+  $("#viewTitle").textContent = meta.title;
+  $("#viewSub").textContent = meta.sub;
+  const nextBtn = $("#nextStepBtn");
+  if (nextBtn) {
+    nextBtn.hidden = !meta.next;
+    nextBtn.textContent = meta.nextLabel || "";
+    nextBtn.dataset.next = meta.next || "";
+  }
+  const scroller = $("#mainScroll");
+  if (scroller) scroller.scrollTop = 0;
+}
 
 /* ---------------- 基础取值 ---------------- */
 
@@ -214,36 +250,60 @@ function refreshDatalist() {
     .join("");
 }
 
+function applyModelFilter() {
+  const q = modelQuery.trim().toLowerCase();
+  let visible = 0;
+  $$("#models .m-chip").forEach((b) => {
+    const id = (b.dataset.id || "").toLowerCase();
+    const off = disabledModels.has(b.dataset.id);
+    const show = (!q || id.includes(q)) && (!modelOnlyEnabled || !off);
+    b.hidden = !show;
+    if (show) visible++;
+  });
+  const emptyMatch = $("#modelsNoMatch");
+  if (emptyMatch) emptyMatch.hidden = visible > 0;
+  const onlyBtn = $("#modelOnlyEnabled");
+  if (onlyBtn) onlyBtn.classList.toggle("on", modelOnlyEnabled);
+}
+
 function renderModels(info) {
   const ms = (settings && settings.models) || [];
   const en = enabledModels();
   const box = $("#models");
   if (!ms.length) {
     box.innerHTML =
-      '<div class="models-empty">还没有模型列表。填入 Key 或登录账号选好 Key 后，点右上角「获取模型列表」（会自动请求 OpenAI / Anthropic 两种接口）；也可以展开「接入地址与模型映射」手动填写模型名。</div>';
+      '<div class="models-empty"><strong>还没有可用模型</strong>填入 Key 或登录账号后，点击上方「获取模型列表」自动拉取（优先 OpenAI /v1/models，回退 Anthropic 接口）。也可在左侧「高级设置」中直接指定默认模型。</div>';
   } else {
-    box.innerHTML = ms
-      .map(
-        (m) =>
-          `<button type="button" class="m-chip ${disabledModels.has(m) ? "off" : "on"}" data-id="${esc(m)}"><span class="dot"></span>${esc(m)}</button>`
-      )
-      .join("");
+    box.innerHTML =
+      ms
+        .map(
+          (m) =>
+            `<button type="button" class="m-chip ${disabledModels.has(m) ? "off" : "on"}" data-id="${esc(m)}"><span class="dot"></span><span>${esc(m)}</span></button>`
+        )
+        .join("") + '<div class="models-empty" id="modelsNoMatch" hidden>没有匹配的模型，换个关键词或清空搜索试试。</div>';
     $$(".m-chip", box).forEach((b) =>
       b.addEventListener("click", () => {
         const id = b.dataset.id;
         if (disabledModels.has(id)) disabledModels.delete(id);
         else disabledModels.add(id);
         settings.disabled_models = Array.from(disabledModels);
-        renderModels(info);
-        scheduleSave();
+        b.classList.toggle("off", disabledModels.has(id));
+        b.classList.toggle("on", !disabledModels.has(id));
+        $("#modelsInfo").textContent =
+          (info && info.source ? "来源 " + info.source + " · " : "") +
+          `共 ${ms.length} 个模型 · 已启用 ${enabledModels().length} 个`;
+        applyModelFilter();
         updateActionState();
+        scheduleSave();
       })
     );
   }
   $("#modelsInfo").textContent = ms.length
-    ? `${info && info.source ? "来源 " + info.source + " · " : ""}共 ${ms.length} 个，已启用 ${en.length} 个；点一下模型即可停用 / 启用`
-    : "填入 Key 后自动获取；点一下模型即可启用 / 停用";
+    ? `${info && info.source ? "来源 " + info.source + " · " : ""}共 ${ms.length} 个模型 · 已启用 ${en.length} 个`
+    : "填入 Key 后自动获取，点一下模型即可启用 / 停用";
+  applyModelFilter();
   refreshDatalist();
+  updateActionState();
 }
 
 async function fetchModels(auto = false) {
@@ -287,6 +347,33 @@ function nameOf(id) {
   return t ? t.name : id;
 }
 
+const APP_CODES = {
+  claude_code: "CC", claude_desktop: "CD", codex: "CX", opencode: "OC", ccswitch: "CS",
+  gemini_cli: "GM", workbuddy: "WB", codebuddy: "CB", openclaw: "CL", hermes: "HM",
+  pi: "PI", kimi: "KM", zcode: "ZC", qoder: "QD", grok_build: "GK", dsh: "DS",
+  agy: "AG", omp: "OM", mcode: "MC", copilot_cli: "CP",
+};
+
+function monogram(name, id) {
+  if (id && APP_CODES[id]) return APP_CODES[id];
+  const parts = String(name || "?").replace(/[()]/g, " ").trim().split(/[\s·-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return String(name || "?").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "AI";
+}
+
+function applyTargetFilter() {
+  const q = targetQuery.trim().toLowerCase();
+  $$("#targets .target").forEach((el) => {
+    const id = el.dataset.id;
+    const inst = el.dataset.installed === "1";
+    const isSel = selected.has(id);
+    const byTab = targetFilter === "all" || (targetFilter === "installed" ? inst : isSel);
+    const byQuery = !q || (el.dataset.search || "").includes(q);
+    el.hidden = !(byTab && byQuery);
+  });
+  $$("#targetFilter button").forEach((b) => b.classList.toggle("on", b.dataset.filter === targetFilter));
+}
+
 function renderTargets() {
   const wrap = $("#targets");
   wrap.innerHTML = "";
@@ -294,18 +381,22 @@ function renderTargets() {
     const el = document.createElement("div");
     el.className = "target" + (selected.has(t.id) ? " on" : "") + (busy ? " disabled" : "");
     el.dataset.id = t.id;
+    el.dataset.installed = t.installed ? "1" : "0";
+    el.dataset.search = (t.name + " " + t.id).toLowerCase();
+    el.title = `${t.description || t.name}\n写入位置：${t.path_hint || "-"}\n点击可${selected.has(t.id) ? "取消选择" : "选择"}导入`;
     const surfs = (t.surfaces || [])
-      .map((sf) => `<span class="surf ${sf.installed ? "on" : ""}">${esc(sf.name)}${sf.installed ? " · 已找到" : " · 未找到"}</span>`)
+      .slice(0, 3)
+      .map((sf) => `<span class="surf ${sf.installed ? "on" : ""}">${esc(sf.name)}${sf.installed ? " ✓" : ""}</span>`)
       .join("");
     el.innerHTML =
-      '<div class="t-check"></div>' +
+      `<div class="t-avatar">${esc(monogram(t.name, t.id))}</div>` +
       '<div class="t-main">' +
-      `<div class="t-row"><span class="t-name"></span><span class="pill ${t.installed ? "ok" : "no"}">${t.installed ? "已检测到" : "未检测到 · 可预配置"}</span></div>` +
-      '<div class="t-desc"></div>' +
-      `<div class="t-surfaces">${surfs}<span class="t-path"></span></div></div>`;
+      `<div class="t-row"><span class="t-name"></span></div>` +
+      `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${t.installed ? "已安装" : "未安装 · 可预配置"}</div>` +
+      (surfs ? `<div class="t-surfaces">${surfs}</div>` : "") +
+      "</div>" +
+      '<div class="t-check"></div>';
     $(".t-name", el).textContent = t.name;
-    $(".t-desc", el).textContent = t.description;
-    $(".t-path", el).textContent = t.path_hint;
     el.addEventListener("click", () => {
       if (busy) return;
       if (selected.has(t.id)) selected.delete(t.id);
@@ -324,24 +415,47 @@ function renderTargets() {
         .join("")
     : "";
 
-  const installed = targets.filter((x) => x.supported && x.installed).length;
+  const supported = targets.filter((x) => x.supported);
+  const installed = supported.filter((x) => x.installed).length;
+  const tfAll = $("#tfAll"), tfInst = $("#tfInstalled"), tfSel = $("#tfSelected");
+  if (tfAll) tfAll.textContent = supported.length;
+  if (tfInst) tfInst.textContent = installed;
+  if (tfSel) tfSel.textContent = selected.size;
   $("#detectInfo").textContent = installed
-    ? `已在本机找到 ${installed} 个应用（CLI / 桌面版自动识别），已自动勾选`
-    : "本机未检测到已安装的应用，仍可直接预配置";
+    ? `已在本机检测到 ${installed} / ${supported.length} 个客户端（CLI / 桌面版自动识别）`
+    : "本机未检测到已安装的应用，仍可预配置";
 
+  applyTargetFilter();
   updateActionState();
 }
 
 function updateActionState() {
   const n = selected.size;
   const keyOk = effectiveKey().length > 0;
+  const ms = (settings && settings.models) || [];
+  const en = enabledModels().length;
   $("#previewBtn").disabled = busy || n === 0 || !keyOk;
-  $("#previewBtn").textContent = busy ? "处理中…" : "预览改动";
+  $("#previewBtn").textContent = busy ? "处理中…" : "预览并导入";
   const names = Array.from(selected).map(nameOf).join("、");
   $("#actionText").textContent =
     n === 0
-      ? "还没有选择应用"
+      ? (keyOk ? "Key 已就绪 · 请在「目标应用」中选择要写入的客户端" : "还没有选择应用，且还缺 API Key")
       : `已选 ${n} 个应用：${names}${keyOk ? "" : "（还缺 API Key）"}`;
+  $("#actionText").title = names;
+
+  const navKeyDot = $("#navKeyDot");
+  if (navKeyDot) navKeyDot.classList.toggle("ok", keyOk);
+  const sk = $("#statusKey"), skt = $("#statusKeyText");
+  if (sk) sk.classList.toggle("ok", keyOk);
+  if (skt) skt.textContent = keyOk ? "Key 已就绪" : "Key 未填写";
+  const sm = $("#statusModels");
+  if (sm) sm.textContent = ms.length ? `模型 ${en}/${ms.length}` : "模型未拉取";
+  const nmc = $("#navModelCount");
+  if (nmc) nmc.textContent = ms.length ? `${en}/${ms.length}` : "0";
+  const ntc = $("#navTargetCount");
+  if (ntc) ntc.textContent = String(n);
+  const tfSel = $("#tfSelected");
+  if (tfSel) tfSel.textContent = String(n);
 }
 
 function setBusy(v) {
@@ -520,11 +634,16 @@ async function refreshHistory() {
     return;
   }
   const box = $("#history");
+  const empty = $("#historyEmpty");
+  const nhc = $("#navHistoryCount");
+  if (nhc) nhc.textContent = String(list.length);
   if (!list.length) {
     box.hidden = true;
+    if (empty) empty.hidden = false;
     return;
   }
   box.hidden = false;
+  if (empty) empty.hidden = true;
   $("#historyList").innerHTML = list
     .map((t) => {
       const names = t.targets.map((x) => x.name).join(" · ");
@@ -589,6 +708,55 @@ async function init() {
   $("#accPass").addEventListener("keydown", (e) => {
     if (e.key === "Enter") doLogin();
   });
+  $$(".nav-item[data-nav]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (busy) return;
+      switchView(b.dataset.nav);
+    })
+  );
+  $("#nextStepBtn").addEventListener("click", () => {
+    if (busy) return;
+    const next = $("#nextStepBtn").dataset.next;
+    if (next) switchView(next);
+  });
+  $("#modelSearch").addEventListener("input", (e) => {
+    modelQuery = e.target.value || "";
+    applyModelFilter();
+  });
+  $("#modelOnlyEnabled").addEventListener("click", () => {
+    modelOnlyEnabled = !modelOnlyEnabled;
+    applyModelFilter();
+  });
+  $("#enableAllModels").addEventListener("click", () => {
+    disabledModels.clear();
+    settings.disabled_models = [];
+    renderModels();
+    scheduleSave();
+  });
+  $("#disableAllModels").addEventListener("click", () => {
+    disabledModels = new Set((settings && settings.models) || []);
+    settings.disabled_models = Array.from(disabledModels);
+    renderModels();
+    scheduleSave();
+  });
+  $("#targetSearch").addEventListener("input", (e) => {
+    targetQuery = e.target.value || "";
+    applyTargetFilter();
+  });
+  $$("#targetFilter button").forEach((b) =>
+    b.addEventListener("click", () => {
+      targetFilter = b.dataset.filter || "all";
+      applyTargetFilter();
+    })
+  );
+  $("#selectInstalled").addEventListener("click", () => {
+    for (const t of targets) if (t.supported && t.installed) selected.add(t.id);
+    renderTargets();
+  });
+  $("#clearTargets").addEventListener("click", () => {
+    selected.clear();
+    renderTargets();
+  });
   $("#fetchModelsBtn").addEventListener("click", () => fetchModels(false));
   $("#key").addEventListener("input", () => {
     updateActionState();
@@ -616,6 +784,10 @@ async function init() {
 
   refreshHistory();
   updateActionState();
+  try {
+    const v = new URLSearchParams(location.search).get("view");
+    if (v && VIEW_META[v]) switchView(v);
+  } catch (e) { /* 忽略参数解析失败 */ }
 }
 
 init();
