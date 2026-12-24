@@ -884,3 +884,287 @@ td.a { color: var(--accent-2-text); }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .target:hover, .primary:hover:not(:disabled), .btn.grad:hover { transform: none; }
 }
+
+/* ================= 官网推广跳转 + 目标 Logo + 自定义写入编辑 ================= */
+
+/* 顶栏官网胶囊按钮 */
+.site-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-soft);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.site-pill:hover { border-color: var(--accent); }
+.site-pill svg:last-child { opacity: 0.85; }
+
+/* 侧栏底部推广卡 */
+.promo-card {
+  padding: 11px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--accent-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.promo-head { display: flex; align-items: center; gap: 8px; }
+.promo-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+.promo-title { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -0.01em; }
+.promo-desc { font-size: 11px; color: var(--text-muted); line-height: 1.45; }
+.promo-btn {
+  margin-top: 3px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.promo-btn:hover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+
+/* 连接页内联领取/注册链接 */
+.site-inline-hint { margin-top: 10px; font-size: 12px; color: var(--text-muted); display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.link-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-hover);
+  cursor: pointer;
+  border-radius: 4px;
+  text-decoration: none;
+}
+.link-btn:hover { text-decoration: underline; background: var(--accent-tint); }
+.acc-open-btn { margin-left: auto; flex: none; }
+.acc-user { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+/* 目标应用卡片 Logo 与编辑按钮 */
+.t-avatar.logo-tile,
+.target.on .t-avatar.logo-tile {
+  background: #FFFFFF;
+  border: 1px solid var(--line);
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.t-avatar.logo-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.t-mono { width: 100%; height: 100%; align-items: center; justify-content: center; color: #18181B; font-family: var(--mono); font-weight: 700; font-size: 11px; }
+.t-side { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; flex: none; margin-left: auto; }
+.t-side .t-check { margin-left: 0; margin-top: 0; }
+.t-edit {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.t-edit:hover { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-tint); }
+.t-edit.on { color: var(--accent-hover); border-color: var(--accent-soft); background: var(--accent-soft); }
+.ov-pill {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+
+/* 自定义写入编辑弹窗 */
+.modal.modal-xl { width: min(1080px, 96vw); max-height: 91vh; }
+.modal-foot.ov-foot { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.foot-left, .foot-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.ov-top-bar { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.ov-logo-box {
+  width: 40px; height: 40px; flex: none;
+  background: #FFFFFF; border: 1px solid var(--line); border-radius: var(--radius-md);
+  display: flex; align-items: center; justify-content: center; padding: 5px;
+}
+.ov-logo-box img { width: 100%; height: 100%; object-fit: contain; }
+.ov-top-text { min-width: 0; flex: 1; }
+.ov-top-title { font-size: 14px; font-weight: 650; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ov-state-pill { font-size: 11px; font-weight: 600; color: var(--accent-hover); background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
+.ov-top-sub { font-size: 12px; color: var(--text-muted); line-height: 1.55; margin-top: 4px; }
+
+.ov-var-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); margin-bottom: 14px; }
+.ov-var-label { font-size: 11.5px; color: var(--text-muted); margin-right: 2px; }
+.ov-var-chip {
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ov-var-chip code { font-family: var(--mono); font-size: 10.5px; color: var(--accent-hover); }
+.ov-var-chip:hover { border-color: var(--accent); background: var(--accent-tint); }
+
+.ov-editor-grid { display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.ov-files-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ov-file-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 11px 12px; min-width: 0; }
+.ov-file-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ov-file-badge { font-size: 11px; font-weight: 650; color: var(--accent-hover); background: var(--accent-soft); padding: 1px 7px; border-radius: 999px; flex: none; }
+.ov-file-basename { font-family: var(--mono); font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.ov-del-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.ov-path-row { display: grid; grid-template-columns: minmax(0, 1fr) 82px 102px; gap: 6px; margin-bottom: 8px; }
+.ov-path {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  min-width: 0;
+  width: 100%;
+}
+.ov-path:focus, .ov-format:focus, .ov-merge:focus, .ov-content:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--ring); }
+.ov-format, .ov-merge {
+  height: 32px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  min-width: 0;
+}
+.ov-content {
+  width: 100%;
+  min-height: 168px;
+  max-height: 440px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.ov-add-btn {
+  margin-top: 10px;
+  width: 100%;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--line-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ov-add-btn:hover { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-tint); }
+.ov-cc-note { font-size: 12px; color: var(--text-muted); line-height: 1.6; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); }
+.ov-db-label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text); }
+
+.ov-prev-col { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); overflow: hidden; min-width: 0; }
+.ov-prev-bar { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.ov-prev-title { font-size: 12.5px; font-weight: 650; color: var(--text); flex: 1; }
+.ov-pv-seg button { padding: 2px 8px; font-size: 11.5px; }
+.ov-pv-seg button.on { background: var(--surface); color: var(--accent-hover); font-weight: 600; }
+.ov-prev-body { padding: 11px 12px; max-height: calc(91vh - 340px); min-height: 360px; overflow-y: auto; overflow-x: hidden; }
+.ov-loading { font-size: 12.5px; color: var(--text-muted); padding: 14px 0; }
+.ov-prev-hint { font-size: 11.5px; color: var(--text-muted); line-height: 1.5; margin: 8px 0; }
+.ov-prev-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ov-prev-chip {
+  font-family: var(--mono);
+  font-size: 11px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ov-prev-chip.on { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-tint); font-weight: 600; }
+.ov-prev-file-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.ov-prev-mode { font-size: 11.5px; color: var(--text); font-weight: 600; }
+.ov-prev-fmt { font-size: 11px; color: var(--text-muted); }
+.ov-prev-path { font-family: var(--mono); font-size: 11px; color: var(--text-muted); word-break: break-all; margin-bottom: 8px; }
+.ov-chg-table { table-layout: fixed; margin: 6px 0 10px; }
+.ov-chg-table td { overflow-wrap: anywhere; word-break: break-word; }
+.ov-chg-table th:nth-child(1) { width: 28%; }
+.ov-chg-table th:nth-child(2) { width: 35%; }
+.ov-pre-wrap { margin-top: 8px; }
+.ov-pre-label { font-size: 11.5px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.ov-pre {
+  margin: 0;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  max-width: 100%;
+  max-height: 330px;
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+.ov-err-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--error-line);
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ov-err-box strong { display: block; margin-bottom: 4px; }
+
+@media (max-width: 960px) {
+  .ov-editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .ov-prev-body { max-height: 460px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-btn, .site-pill, .t-edit { transition: none; }
+}

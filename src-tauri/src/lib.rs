@@ -49,6 +49,65 @@ fn site_login(site: String, user: String, pass: String) -> Result<SiteLogin, Str
     net::site_login(&site, &user, &pass)
 }
 
+/// 用系统默认浏览器打开外部网址（只允许 http/https，避免 WebView 内跳转或执行本地协议）
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    open_external_impl(&url)
+}
+
+fn open_external_impl(url: &str) -> Result<(), String> {
+    let u = url.trim();
+    if u.len() > 2048 || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("网址不合法".into());
+    }
+    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).ok_or("只允许打开 http:// 或 https:// 网址")?;
+    if rest.is_empty() || rest.starts_with('/') || rest.contains('"') || rest.contains('\\') {
+        return Err("网址格式不正确".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::{Command, Stdio};
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", u])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(u).spawn().map_err(|e| format!("打开浏览器失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(u).spawn().map_err(|e| format!("打开浏览器失败：{e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("当前系统不支持打开外部浏览器".into())
+}
+
+#[tauri::command]
+fn get_target_draft(state: tauri::State<AppState>, id: String, key: String, settings: Settings) -> TargetDraft {
+    let ctx = Ctx::from(&key, &settings);
+    adapters::custom::draft_for(&state.home, &id, &ctx)
+}
+
+#[tauri::command]
+fn preview_target_override(
+    state: tauri::State<AppState>,
+    id: String,
+    key: String,
+    override_cfg: TargetOverride,
+    settings: Settings,
+) -> TargetCustomPreview {
+    let ctx = Ctx::from(&key, &settings);
+    adapters::custom::preview_detail(&state.home, &id, &ctx, &override_cfg)
+}
+
 #[tauri::command]
 fn app_info(state: tauri::State<AppState>) -> serde_json::Value {
     serde_json::json!({
@@ -431,7 +490,10 @@ pub fn run() {
             preview_import,
             apply_import,
             rollback_transaction,
-            list_transactions
+            list_transactions,
+            open_external,
+            get_target_draft,
+            preview_target_override
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

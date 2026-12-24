@@ -48,9 +48,60 @@ const MOCK_PLANS = [
 ];
 const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code", ok: true }, { id: "codex", name: "Codex", ok: true }] }];
 
+let MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(Object.assign({ target_overrides: {} }, MOCK_SETTINGS)));
+const MOCK_EXISTING = { env: { OLD: "1", KEEP: "yes", ANTHROPIC_AUTH_TOKEN: "sk-old-00001111" }, permissions: { allow: ["Bash(ls)"] } };
+function mockMerge(t, p) { const o = Object.assign({}, t); for (const k of Object.keys(p)) { if (p[k] === null) delete o[k]; else if (typeof p[k] === "object" && !Array.isArray(p[k]) && typeof o[k] === "object") o[k] = mockMerge(o[k], p[k]); else o[k] = p[k]; } return o; }
+function maskKey(s, key) { return key && key.length > 10 ? s.split(key).join(key.slice(0,4) + "••••" + key.slice(-4)) : s; }
 window.__TAURI__ = { core: { invoke: async (cmd, args) => {
-  if (cmd === "load_settings") return JSON.parse(JSON.stringify(MOCK_SETTINGS));
-  if (cmd === "save_settings") return null;
+  if (cmd === "load_settings") return JSON.parse(JSON.stringify(MOCK_SETTINGS_LIVE));
+  if (cmd === "save_settings") { MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(args.settings)); return null; }
+  if (cmd === "open_external") { window.__openedUrls = window.__openedUrls || []; window.__openedUrls.push(args.url); return null; }
+  if (cmd === "get_target_draft") {
+    if (args.id === "ccswitch") return { id: args.id, name: "CC Switch", is_ccswitch: true, db_path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", files: [], warnings: [], note: "CC Switch 写入 SQLite 数据库（providers 表），可自定义数据库路径。" };
+    if (args.id === "codex") return { id: "codex", name: "Codex", is_ccswitch: false, db_path: "", warnings: [], note: "预填模板", files: [
+      { path: "C:\\Users\\19635\\.codex\\config.toml", format: "toml", merge: false, content: 'model_provider = "evanone"\nmodel = "gpt-5.4"\n\n[model_providers.evanone]\nbase_url = "' + args.settings.base_openai + '"\n' },
+      { path: "C:\\Users\\19635\\.codex\\evanone-model-catalog.json", format: "json", merge: false, content: JSON.stringify({ models: [{ slug: "gpt-5.4" }] }, null, 2) }
+    ] };
+    return { id: args.id, name: args.id, is_ccswitch: false, db_path: "", warnings: [], note: "预填模板（已包含原有配置）", files: [
+      { path: "C:\\Users\\19635\\.claude\\settings.json", format: "json", merge: false, content: JSON.stringify({ env: { ANTHROPIC_BASE_URL: args.settings.base_anthropic, ANTHROPIC_AUTH_TOKEN: args.key || "sk-evanone-demo-key-00009f2c" }, permissions: { allow: ["Bash(ls)"] } }, null, 2) }
+    ] };
+  }
+  if (cmd === "preview_target_override") {
+    const key = args.key || "";
+    const sub = (s) => String(s).replace(/\{\{key\}\}/g, key).replace(/\{\{base_openai\}\}/g, args.settings.base_openai || "").replace(/\{\{base_anthropic\}\}/g, args.settings.base_anthropic || "");
+    const ov = args.overrideCfg || {};
+    if (ov.db_path !== undefined && args.id === "ccswitch" && (!ov.files || !ov.files.length)) {
+      return { id: args.id, name: "CC Switch", ok: true, error: null, warnings: [], hint: null,
+        files: [{ path: ov.db_path || "C:\\Users\\19635\\.cc-switch\\cc-switch.db", action: "db", changes: [{ field: "providers[evanone-claude]", before: "（不存在）", after: "新增 Evanone" }], note: null }],
+        details: [{ path: ov.db_path || "C:\\Users\\19635\\.cc-switch\\cc-switch.db", action: "db", format: "json", merge: true, before: "（写入数据库 providers 表）", after: maskKey(JSON.stringify([{ settings_config: { env: { ANTHROPIC_AUTH_TOKEN: key } } }], null, 2), key) }] };
+    }
+    if (!ov.files || !ov.files.length) return { id: args.id, name: args.id, ok: false, error: "没有任何文件条目", files: [], details: [], warnings: [] };
+    const details = [], files = [];
+    for (const r of ov.files) {
+      if (!r.path || !r.path.trim()) return { id: args.id, name: args.id, ok: false, error: "写入位置（文件路径）不能为空", files: [], details: [], warnings: [] };
+      const fmt = r.format || "json";
+      let after = sub(r.content);
+      let changes = [];
+      if (fmt === "json") {
+        try { JSON.parse(after); } catch (e) { return { id: args.id, name: args.id, ok: false, error: r.path + " 的内容不是合法 JSON：" + e.message, files: [], details: [], warnings: [] }; }
+        if (r.merge) {
+          const merged = mockMerge(MOCK_EXISTING, JSON.parse(after));
+          const beforeStr = JSON.stringify(MOCK_EXISTING);
+          after = JSON.stringify(merged, null, 2);
+          changes = [{ field: "env.ANTHROPIC_AUTH_TOKEN", before: "sk-o••••1111", after: maskKey(key, key) || "sk-..." }, { field: "env.OLD", before: "1", after: merged.env.OLD === undefined ? "（已删除）" : merged.env.OLD }];
+        } else {
+          changes = [{ field: "env.ANTHROPIC_BASE_URL", before: "https://api.anthropic.com", after: args.settings.base_anthropic }];
+        }
+      } else if (fmt === "toml") {
+        if (after.includes("=") === false && after.trim().startsWith("{")) { /* allow */ }
+        if (after.includes("INVALID_TOML")) return { id: args.id, name: args.id, ok: false, error: "TOML 解析失败", files: [], details: [], warnings: [] };
+      }
+      const act = after === JSON.stringify(MOCK_EXISTING, null, 2) ? "unchanged" : "modify";
+      details.push({ path: r.path, action: act, format: fmt, merge: !!r.merge, before: maskKey(JSON.stringify(MOCK_EXISTING, null, 2), key), after: maskKey(after, key) });
+      files.push({ path: r.path, action: act, changes, note: null });
+    }
+    return { id: args.id, name: args.id, ok: true, error: null, files, details, warnings: ov.files.length ? ["当前使用「自定义写入」规则"] : [], hint: null };
+  }
   if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect" };
   if (cmd === "detect_targets") return MOCK_TARGETS;
   if (cmd === "site_login") return { ok: true, access_token: "tok", notice: null,
@@ -108,7 +159,7 @@ def build(name: str, auto: str) -> None:
         '<img class="logo" src="assets/symbol.svg" alt="Evanone" />',
         '<span class="logo">' + re.sub(r"<svg ", '<svg width="46" height="46" ', svg, count=1) + "</span>",
     )
-    html = html.replace('<link rel="stylesheet" href="style.css" />', "<style>\n" + css + "\n</style>")
+    html = html.replace('<link rel="stylesheet" href="style.css" />', '<base href="../ui/" />\n  <style>\n' + css + '\n</style>')
     mock = MOCK.replace("__MODELS__", repr(MODELS)).replace("__AUTO__", '"' + auto + '"')
     html = html.replace('<script src="app.js"></script>', mock + "\n<script>\n" + js + "\n</script>")
     (OUT / name).write_text(html, encoding="utf-8")

@@ -5,6 +5,7 @@ pub mod claude_desktop;
 pub mod codebuddy;
 pub mod codex;
 pub mod copilot_cli;
+pub mod custom;
 pub mod dsh;
 pub mod gemini_cli;
 pub mod grok_build;
@@ -40,6 +41,8 @@ pub struct Ctx {
     /// 生效的模型列表：拉取到的模型去掉被停用的（或旧版兜底字段）
     pub models_enabled: Vec<String>,
     pub opencode_auth: String,
+    pub site_base: String,
+    pub target_overrides: std::collections::BTreeMap<String, TargetOverride>,
 }
 
 impl Ctx {
@@ -58,6 +61,8 @@ impl Ctx {
             gemini_model: s.gemini_model.trim().to_string(),
             models_enabled: s.enabled_models(),
             opencode_auth: if s.opencode_auth == "authToken" { "authToken".into() } else { "apiKey".into() },
+            site_base: s.site_base.trim().trim_end_matches('/').to_string(),
+            target_overrides: s.target_overrides.clone(),
         }
     }
 
@@ -128,6 +133,15 @@ impl AdapterOutput {
 }
 
 pub fn build(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
+    if let Some(ov) = ctx.target_overrides.get(id) {
+        if ov.enabled {
+            return custom::build_override(home, id, ctx, ov);
+        }
+    }
+    build_builtin(home, id, ctx)
+}
+
+pub fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
     match id {
         claude::ID => claude::build(home, ctx),
         claude_desktop::ID => claude_desktop::build(home, ctx),

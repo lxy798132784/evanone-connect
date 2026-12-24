@@ -48,6 +48,17 @@
       </nav>
 
       <div class="side-foot">
+        <div class="promo-card">
+          <div class="promo-head">
+            <img src="assets/symbol.svg" alt="" class="promo-logo" />
+            <div class="promo-title">evanone 中转站</div>
+          </div>
+          <div class="promo-desc">多模型高速直连 · 新用户可注册体验</div>
+          <button id="promoSiteBtn" class="promo-btn" type="button" data-open-site="root">
+            <span>访问 evanone.com</span>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+          </button>
+        </div>
         <div class="safe-note">
           <strong>安全写入</strong>
           <span>只改 Evanone 条目 · 自动备份</span>
@@ -68,6 +79,11 @@
           <p id="viewSub" class="view-sub">登录本站账号自动选择 Key，或直接粘贴已有 API Key</p>
         </div>
         <div class="head-status">
+          <button id="siteJumpTop" class="site-pill" type="button" data-open-site="root" title="在默认浏览器中打开 evanone 官网">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></svg>
+            <span id="siteJumpLabel">evanone.com</span>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+          </button>
           <span class="hstat" id="statusKey"><i class="dot"></i><span id="statusKeyText">Key 未填写</span></span>
           <span class="hstat" id="statusModels">模型 0</span>
         </div>
@@ -94,8 +110,10 @@
               <div class="acc-row">
                 <button id="loginBtn" class="btn grad" type="button">登录本站</button>
                 <button id="logoutBtn" class="btn" type="button" hidden>退出登录</button>
+                <button class="btn" type="button" data-open-site="root">打开官网 ↗</button>
                 <span class="acc-note" id="accNote">登录后自动读取账号下的 API Key 与余额，密码不会保存</span>
               </div>
+              <div class="site-inline-hint">还没有本站账号？<button type="button" class="link-btn" data-open-site="root">去 evanone.com 注册并创建令牌 ↗</button></div>
               <div class="acc-result" id="accResult" hidden></div>
             </div>
 
@@ -112,6 +130,7 @@
                 </label>
               </div>
               <p class="field-help">填入 Key 后会自动拉取可用模型，并自动勾选本机已检测到的客户端。勾选「记住 Key」才会明文保存在本机。</p>
+              <div class="site-inline-hint">还没有 API Key？<button type="button" class="link-btn" data-open-site="root">前往 evanone.com 获取 / 创建 Key ↗</button></div>
             </div>
           </div>
 
@@ -168,7 +187,7 @@
           </div>
           <div class="models-meta">
             <span id="detectInfo"></span>
-            <span class="meta-dim">悬停卡片查看配置路径与详情</span>
+            <span class="meta-dim">点卡片勾选导入 · 点卡片右上角「编辑」可自定义写入路径与 JSON</span>
           </div>
           <div class="targets" id="targets"></div>
           <div class="planned" id="planned"></div>

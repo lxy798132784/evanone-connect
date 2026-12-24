@@ -34,6 +34,67 @@ pub struct Settings {
     pub opencode_auth: String,
     pub remember_key: bool,
     pub saved_key: String,
+    /// 按目标 id 保存的自定义写入规则（启用后替代内置适配器的文件写入）
+    pub target_overrides: std::collections::BTreeMap<String, TargetOverride>,
+}
+
+/// 单个目标应用的自定义写入配置
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TargetOverride {
+    /// 是否启用自定义写入（关闭时使用内置适配器）
+    pub enabled: bool,
+    /// 自定义写入文件列表（对 ccswitch 仅取 db_path）
+    pub files: Vec<TargetFileRule>,
+    /// CC Switch 专用：自定义 SQLite 数据库路径（空则用默认路径）
+    pub db_path: String,
+}
+
+/// 一条文件写入规则
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TargetFileRule {
+    /// 目标文件路径，支持 ~、%LOCALAPPDATA% 等
+    pub path: String,
+    /// 要写入或合并的内容，支持 {{key}}、{{base_openai}} 等占位符
+    pub content: String,
+    /// json | toml | yaml | text（留空按扩展名推断）
+    pub format: String,
+    /// true = 把片段深度合并到现有文件；false = 用 content 整体覆盖文件
+    pub merge: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TargetDraft {
+    pub id: String,
+    pub name: String,
+    pub files: Vec<TargetFileRule>,
+    pub db_path: String,
+    pub is_ccswitch: bool,
+    pub warnings: Vec<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CustomFilePreview {
+    pub path: String,
+    pub action: String,
+    pub format: String,
+    pub merge: bool,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TargetCustomPreview {
+    pub id: String,
+    pub name: String,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub files: Vec<FilePlan>,
+    pub details: Vec<CustomFilePreview>,
+    pub warnings: Vec<String>,
+    pub hint: Option<String>,
 }
 
 impl Default for Settings {
@@ -57,6 +118,7 @@ impl Default for Settings {
             opencode_auth: "apiKey".into(),
             remember_key: false,
             saved_key: String::new(),
+            target_overrides: std::collections::BTreeMap::new(),
         }
     }
 }

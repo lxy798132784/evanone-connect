@@ -170,13 +170,20 @@ fn plan_row(conn: &Connection, row: &CcRow, label: &str, changes: &mut Vec<Field
     Ok(())
 }
 
+pub fn default_db(home: &Path) -> std::path::PathBuf {
+    home.join(".cc-switch").join("cc-switch.db")
+}
+
 pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
-    let db = home.join(".cc-switch").join("cc-switch.db");
+    build_at(default_db(home), ctx)
+}
+
+pub fn build_at(db: std::path::PathBuf, ctx: &Ctx) -> AdapterOutput {
     if !db.is_file() {
         return AdapterOutput::err(
             ID,
             NAME,
-            "未找到 CC Switch 的数据库（~/.cc-switch/cc-switch.db）。请先安装并启动一次 CC Switch，或取消勾选此项。",
+            format!("未找到 CC Switch 的数据库（{}）。请先安装并启动一次 CC Switch，或填写正确的数据库路径。", db.display()),
         );
     }
     let mut warnings: Vec<String> = Vec::new();

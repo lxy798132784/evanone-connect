@@ -1229,3 +1229,156 @@ fn catalog_all_supported_and_buildable() {
         assert!(out.plan.ok, "{} failed: {:?}", t.id, out.plan.error);
     }
 }
+
+/* ---------------- 自定义写入规则（路径 / JSON / 预览 / 回滚） ---------------- */
+
+fn ov_rule(path: &str, content: &str, merge: bool) -> crate::model::TargetFileRule {
+    crate::model::TargetFileRule { path: path.into(), content: content.into(), format: String::new(), merge }
+}
+
+#[test]
+fn custom_expand_path_tilde_and_env_vars() {
+    let home = PathBuf::from("C://Users//demo");
+    let p = adapters::custom::expand_path(&home, "~/.claude/custom.json");
+    assert_eq!(p, home.join(".claude/custom.json"));
+    let p2 = adapters::custom::expand_path(&home, "%EVANONE_TEST_UNSET_VAR_123%\\MyApp\\cfg.json");
+    assert_eq!(p2, home.join("%EVANONE_TEST_UNSET_VAR_123%\\MyApp\\cfg.json"));
+    let p3 = adapters::custom::expand_path(&home, "%USERPROFILE%\\MyApp\\cfg.json");
+    let expected_base = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| home.clone());
+    assert_eq!(p3, expected_base.join("MyApp/cfg.json"));
+}
+
+#[test]
+fn custom_json_merge_null_deletes_and_preview_masks_key() {
+    let home = tmp_home("ov-json");
+    let dir = home.join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("settings.json");
+    std::fs::write(&p, r#"{"env":{"ANTHROPIC_API_KEY":"sk-old-999999","KEEP":"yes","DROP":"x"},"hooks":{"a":1}}"#).unwrap();
+
+    let ov = crate::model::TargetOverride {
+        enabled: true,
+        files: vec![ov_rule("~/.claude/settings.json", r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"{{key}}","ANTHROPIC_API_KEY":null}}"#, true)],
+        db_path: String::new(),
+    };
+    let out = adapters::custom::build_override(&home, "claude_code", &ctx(), &ov);
+    assert!(out.plan.ok, "err: {:?}", out.plan.error);
+    let preview = adapters::custom::preview_detail(&home, "claude_code", &ctx(), &ov);
+    assert!(preview.ok);
+    assert!(!serde_json::to_string(&preview).unwrap().contains("sk-test-1234567890abcdef"));
+    let after = &preview.details[0].after;
+    let v: serde_json::Value = serde_json::from_str(after).unwrap();
+    assert_eq!(v["env"]["KEEP"], "yes");
+    assert_eq!(v["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-t••••cdef");
+    assert!(v["env"].get("ANTHROPIC_API_KEY").is_none(), "null 应删除字段");
+    assert_eq!(v["hooks"]["a"], 1);
+    assert!(writes_of(&out, &p).is_some());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn custom_overwrite_rejects_broken_json_and_non_object() {
+    let home = tmp_home("ov-bad");
+    let dir = home.join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"a":1}"#).unwrap();
+
+    let bad = crate::model::TargetOverride { enabled: true, files: vec![ov_rule("~/.claude/settings.json", "{not json", false)], db_path: String::new() };
+    assert!(adapters::custom::build_override(&home, "claude_code", &ctx(), &bad).plan.ok == false);
+
+    let arr = crate::model::TargetOverride { enabled: true, files: vec![ov_rule("~/.claude/settings.json", "[1,2,3]", false)], db_path: String::new() };
+    assert!(!adapters::custom::build_override(&home, "claude_code", &ctx(), &arr).plan.ok);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn custom_toml_merge_keeps_comments_and_models_placeholder() {
+    let home = tmp_home("ov-toml");
+    let dir = home.join(".grok");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.toml");
+    std::fs::write(&p, "# 顶部注释\nfoo = 1\n\n[keep]\nbar = \"yes\"\n").unwrap();
+    let mut s = Settings::default();
+    s.models = vec!["grok-4".into(), "grok-3".into()];
+    let c = Ctx::from("sk-test-1234567890abcdef", &s);
+    let ov = crate::model::TargetOverride {
+        enabled: true,
+        files: vec![ov_rule("~/.grok/config.toml", "extra = {{models_json}}\n[keep]\nadded = \"ok\"\n", true)],
+        db_path: String::new(),
+    };
+    let out = adapters::custom::build_override(&home, "grok_build", &c, &ov);
+    assert!(out.plan.ok, "{:?}", out.plan.error);
+    let text = writes_of(&out, &p).unwrap();
+    assert!(text.contains("# 顶部注释"));
+    assert!(text.contains("bar = \"yes\""));
+    assert!(text.contains("grok-4"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn custom_env_line_merge_and_draft_prefill() {
+    let home = tmp_home("ov-env");
+    let dir = home.join(".gemini");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".env"), "# c\nOTHER=1\nGEMINI_API_KEY=old\n").unwrap();
+    let ov = crate::model::TargetOverride {
+        enabled: true,
+        files: vec![ov_rule("~/.gemini/.env", "GEMINI_API_KEY={{key}}\nNEW_VAR=2\n", true)],
+        db_path: String::new(),
+    };
+    let out = adapters::custom::build_override(&home, "gemini_cli", &ctx(), &ov);
+    assert!(out.plan.ok);
+    let text = writes_of(&out, &dir.join(".env")).unwrap();
+    assert!(text.contains("OTHER=1") && text.contains("NEW_VAR=2") && !text.contains("=old"));
+    assert!(!text.contains("GEMINI_API_KEY=old"));
+
+    // 草稿预填走内置适配器（忽略已开启的 override），并带变量内容
+    let draft = adapters::custom::draft_for(&home, "claude_code", &ctx());
+    assert!(!draft.is_ccswitch && !draft.files.is_empty());
+    assert!(draft.files[0].path.contains("settings.json"));
+    assert!(draft.files[0].content.contains("ANTHROPIC_BASE_URL"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn custom_apply_to_custom_path_and_rollback_restores() {
+    let home = tmp_home("ov-e2e");
+    let custom_p = home.join("My Custom Dir").join("claude-custom.json");
+    std::fs::create_dir_all(custom_p.parent().unwrap()).unwrap();
+    let original = r#"{"customRoot":true,"env":{"OLD":"1"}}"#;
+    std::fs::write(&custom_p, original).unwrap();
+
+    let mut settings = Settings::default();
+    settings.target_overrides.insert(
+        "claude_code".into(),
+        crate::model::TargetOverride {
+            enabled: true,
+            files: vec![ov_rule(&custom_p.display().to_string(), r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"{{key}}"}}"#, true)],
+            db_path: String::new(),
+        },
+    );
+
+    let state = crate::AppState { home: home.clone(), data_dir: home.join(".appdata") };
+    let res = crate::do_apply(&state, "sk-test-1234567890abcdef".into(), settings, vec!["claude_code".into()]);
+    assert!(res.results[0].ok, "{}", res.results[0].message);
+    assert!(res.can_rollback);
+    // 默认路径不应被创建
+    assert!(!home.join(".claude/settings.json").exists());
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&custom_p).unwrap()).unwrap();
+    assert_eq!(v["customRoot"], true);
+    assert_eq!(v["env"]["OLD"], "1");
+    assert_eq!(v["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-test-1234567890abcdef");
+
+    let rb = crate::do_rollback(&state, &res.tx_id).unwrap();
+    assert!(rb[0].ok);
+    assert_eq!(std::fs::read_to_string(&custom_p).unwrap(), original);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn open_external_url_validation_rejects_bad_schemes() {
+    assert!(crate::open_external_impl("file:///C:/Windows/notepad.exe").is_err());
+    assert!(crate::open_external_impl("javascript:alert(1)").is_err());
+    assert!(crate::open_external_impl("https://evil.com/a b").is_err());
+    assert!(crate::open_external_impl("https://").is_err());
+}

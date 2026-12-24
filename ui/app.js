@@ -18,7 +18,7 @@ const FALLBACK_SETTINGS = {
   login_mode: "manual",
   claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
   codex_model: "", gemini_model: "", opencode_models: [], models: [], disabled_models: [],
-  opencode_auth: "apiKey", remember_key: false, saved_key: "",
+  opencode_auth: "apiKey", remember_key: false, saved_key: "", target_overrides: {},
 };
 
 let settings = null;
@@ -35,6 +35,7 @@ let modelQuery = "";
 let modelOnlyEnabled = false;
 let targetQuery = "";
 let targetFilter = "installed";
+let editorState = null;
 
 const VIEW_META = {
   connect: { title: "连接 evanone", sub: "登录本站账号自动选择 Key，或直接粘贴已有 API Key", next: "models", nextLabel: "下一步：模型列表" },
@@ -122,6 +123,7 @@ function collectSettings() {
     opencode_auth: "apiKey",
     remember_key: remember,
     saved_key: remember ? keyVal : "",
+    target_overrides: (settings && settings.target_overrides) || {},
   };
 }
 
@@ -181,7 +183,8 @@ function renderAccount(notice) {
     : "";
   box.innerHTML =
     `<div class="acc-user"><span class="pill ok">已登录</span><span class="acc-name">${esc(u.display_name || u.username || "")}</span>` +
-    `<span class="acc-meta">余额 $${Number(u.balance || 0).toFixed(2)} · 已用 $${(Number(u.used_quota || 0) / 500000).toFixed(2)} · 分组 ${esc(u.group || "default")}</span></div>` +
+    `<span class="acc-meta">余额 $${Number(u.balance || 0).toFixed(2)} · 已用 $${(Number(u.used_quota || 0) / 500000).toFixed(2)} · 分组 ${esc(u.group || "default")}</span>` +
+    `<button type="button" class="link-btn acc-open-btn" data-open-site="root">前往控制台管理 Key / 充值 ↗</button></div>` +
     keysHtml +
     (notice ? `<div class="acc-hint">${esc(notice)}</div>` : "");
   box.hidden = false;
@@ -354,6 +357,17 @@ const APP_CODES = {
   agy: "AG", omp: "OM", mcode: "MC", copilot_cli: "CP",
 };
 
+const APP_LOGOS = {
+  claude_code: "claude_code.svg", claude_desktop: "claude_desktop.svg", codex: "codex.svg",
+  opencode: "opencode.svg", ccswitch: "ccswitch.png", gemini_cli: "gemini_cli.svg",
+  workbuddy: "workbuddy.png", codebuddy: "codebuddy.svg", openclaw: "openclaw.svg",
+  hermes: "hermes.png", pi: "pi.svg", kimi: "kimi.svg", zcode: "zcode.png", qoder: "qoder.svg",
+  grok_build: "grok_build.svg", dsh: "dsh.svg", agy: "agy.svg", omp: "omp.svg",
+  mcode: "mcode.svg", copilot_cli: "copilot_cli.svg",
+};
+
+const EDIT_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+
 function monogram(name, id) {
   if (id && APP_CODES[id]) return APP_CODES[id];
   const parts = String(name || "?").replace(/[()]/g, " ").trim().split(/[\s·-]+/).filter(Boolean);
@@ -383,25 +397,44 @@ function renderTargets() {
     el.dataset.id = t.id;
     el.dataset.installed = t.installed ? "1" : "0";
     el.dataset.search = (t.name + " " + t.id).toLowerCase();
-    el.title = `${t.description || t.name}\n写入位置：${t.path_hint || "-"}\n点击可${selected.has(t.id) ? "取消选择" : "选择"}导入`;
+    const ovCfg = (settings && settings.target_overrides && settings.target_overrides[t.id]) || null;
+    const hasOv = !!(ovCfg && ovCfg.enabled);
+    el.title = `${t.description || t.name}\n默认写入：${t.path_hint || "-"}\n点卡片${selected.has(t.id) ? "取消选择" : "选择"}导入；点右上角铅笔按钮自定义写入位置与 JSON`;
     const surfs = (t.surfaces || [])
       .slice(0, 3)
       .map((sf) => `<span class="surf ${sf.installed ? "on" : ""}">${esc(sf.name)}${sf.installed ? " ✓" : ""}</span>`)
       .join("");
+    const logo = APP_LOGOS[t.id];
+    const mono = `<span class="t-mono"${logo ? ' style="display:none"' : ""}>${esc(monogram(t.name, t.id))}</span>`;
+    const avatar = logo
+      ? `<div class="t-avatar logo-tile"><img src="assets/logos/${esc(logo)}" alt="" loading="lazy" />${mono}</div>`
+      : `<div class="t-avatar">${mono}</div>`;
     el.innerHTML =
-      `<div class="t-avatar">${esc(monogram(t.name, t.id))}</div>` +
+      avatar +
       '<div class="t-main">' +
-      `<div class="t-row"><span class="t-name"></span></div>` +
+      `<div class="t-row"><span class="t-name"></span>${hasOv ? '<span class="ov-pill" title="已启用自定义写入规则">自定义</span>' : ""}</div>` +
       `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${t.installed ? "已安装" : "未安装 · 可预配置"}</div>` +
       (surfs ? `<div class="t-surfaces">${surfs}</div>` : "") +
       "</div>" +
-      '<div class="t-check"></div>';
+      `<div class="t-side"><button type="button" class="t-edit${hasOv ? " on" : ""}" title="编辑写入位置与 JSON 内容" aria-label="编辑 ${esc(t.name)} 写入规则">${EDIT_SVG}</button><div class="t-check"></div></div>`;
     $(".t-name", el).textContent = t.name;
+    const img = $(".t-avatar img", el);
+    if (img) {
+      img.addEventListener("error", () => {
+        img.style.display = "none";
+        const m = $(".t-mono", el);
+        if (m) m.style.display = "flex";
+      });
+    }
     el.addEventListener("click", () => {
       if (busy) return;
       if (selected.has(t.id)) selected.delete(t.id);
       else selected.add(t.id);
       renderTargets();
+    });
+    $(".t-edit", el).addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!busy) openTargetEditor(t.id);
     });
     wrap.appendChild(el);
   }
@@ -468,6 +501,8 @@ function setBusy(v) {
 /* ---------------- modal ---------------- */
 
 function openModal({ title, sub, body, buttons }) {
+  $("#modal").classList.remove("modal-xl");
+  $("#modalFoot").classList.remove("ov-foot");
   $("#modalTitle").textContent = title;
   $("#modalSub").textContent = sub || "";
   $("#modalBody").innerHTML = body || "";
@@ -488,6 +523,12 @@ function openModal({ title, sub, body, buttons }) {
 
 function closeModal() {
   $("#overlay").hidden = true;
+  $("#modal").classList.remove("modal-xl");
+  $("#modalFoot").classList.remove("ov-foot");
+  if (editorState) {
+    clearTimeout(editorState.timer);
+    editorState = null;
+  }
 }
 
 let toastTimer = null;
@@ -502,7 +543,9 @@ function toast(msg) {
 /* ---------------- preview / apply ---------------- */
 
 function planHtml(p) {
+  const ovActive = !!(settings && settings.target_overrides && settings.target_overrides[p.id] && settings.target_overrides[p.id].enabled);
   let h = `<div class="plan"><div class="plan-head"><span class="plan-name">${esc(p.name)}</span>`;
+  if (ovActive) h += '<span class="ov-pill">自定义写入</span>';
   if (p.ok) {
     const n = p.files.reduce((a, f) => a + f.changes.length, 0);
     h += `<span class="pill ${n ? "act" : ""}">${n ? n + " 处改动" : "无改动"}</span>`;
@@ -616,6 +659,460 @@ async function rollback(tx) {
     toast("回滚失败：" + e);
   }
   setBusy(false);
+}
+
+/* ---------------- 官网跳转（推广 evanone 中转站） ---------------- */
+
+function currentSiteUrl() {
+  const v = ($("#siteBase") && $("#siteBase").value.trim()) || "https://evanone.com";
+  return v.replace(/\/+$/, "");
+}
+
+function refreshSiteLabel() {
+  const label = $("#siteJumpLabel");
+  if (!label) return;
+  try {
+    label.textContent = new URL(currentSiteUrl()).host || "evanone.com";
+  } catch (e) {
+    label.textContent = "evanone.com";
+  }
+}
+
+async function openExternalSite() {
+  const url = currentSiteUrl();
+  try {
+    await invoke("open_external", { url });
+  } catch (e) {
+    toast("无法打开默认浏览器：" + String(e).replace(/^Error:\s*/, ""));
+  }
+}
+
+/* ---------------- 目标应用：自定义写入编辑与预览 ---------------- */
+
+const OV_VARS = [
+  ["{{key}}", "Key"],
+  ["{{base_anthropic}}", "Anthropic 地址"],
+  ["{{base_openai}}", "OpenAI 地址"],
+  ["{{model}}", "默认模型"],
+  ["{{models_json}}", "模型数组"],
+  ["{{provider_name}}", "供应商名"],
+  ["{{claude_model}}", "Claude 模型"],
+  ["{{codex_model}}", "Codex 模型"],
+  ["{{gemini_model}}", "Gemini 模型"],
+];
+const OV_BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: "写数据库" };
+
+function basenameOf(p) {
+  const parts = String(p || "").split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : "配置";
+}
+
+function fmtLabel(fmt) {
+  return { json: "JSON", toml: "TOML", yaml: "YAML", text: "纯文本" }[fmt] || "自动识别";
+}
+
+function guessFormatFromPath(p) {
+  const m = String(p || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  const ext = m ? m[1] : "";
+  if (ext === "json" || ext === "jsonc" || ext === "json5") return "json";
+  if (ext === "toml") return "toml";
+  if (ext === "yaml" || ext === "yml") return "yaml";
+  return "text";
+}
+
+async function loadDraftIntoEditor() {
+  const draft = await invoke("get_target_draft", { id: editorState.id, key: effectiveKey(), settings: collectSettings() });
+  editorState.isCcswitch = !!draft.is_ccswitch;
+  editorState.dbPath = draft.db_path || (editorState.isCcswitch ? editorState.dbPath : "");
+  editorState.files = (draft.files || []).map((f) => ({
+    path: f.path || "",
+    content: f.content || "",
+    format: f.format || guessFormatFromPath(f.path),
+    merge: !!f.merge,
+  }));
+  editorState.draftWarnings = draft.warnings || [];
+  editorState.draftNote = draft.note || "";
+  editorState.prevFileIdx = 0;
+}
+
+function readEditorDom() {
+  if (!editorState) return;
+  const box = $("#ovFilesList");
+  if (box && !editorState.isCcswitch) {
+    const cards = $$(".ov-file-card", box);
+    editorState.files = cards.map((card, i) => {
+      const prev = editorState.files[i] || {};
+      return {
+        path: $(".ov-path", card).value.trim(),
+        content: $(".ov-content", card).value,
+        format: $(".ov-format", card).value,
+        merge: $(".ov-merge", card).value === "merge",
+        _lastFmt: prev._lastFmt,
+      };
+    });
+  }
+  const dbInput = $("#ovDbPath");
+  if (dbInput) editorState.dbPath = dbInput.value.trim();
+}
+
+function scheduleEditorPreview() {
+  if (!editorState) return;
+  clearTimeout(editorState.timer);
+  editorState.timer = setTimeout(() => runEditorPreview(), 650);
+}
+
+function fitOvTextarea(ta) {
+  if (!ta) return;
+  ta.style.height = "auto";
+  ta.style.height = Math.min(420, Math.max(180, ta.scrollHeight + 6)) + "px";
+}
+
+function renderEditorFiles() {
+  const host = $("#ovFilesList");
+  if (!host || !editorState) return;
+  if (editorState.isCcswitch) {
+    host.innerHTML =
+      `<div class="ov-cc-note">${esc(editorState.draftNote || "CC Switch 写入 SQLite 数据库，不支持整文件覆盖，可自定义数据库路径。")}</div>` +
+      `<label class="ov-db-label">数据库路径（支持 ~ 与 %LOCALAPPDATA%）<input id="ovDbPath" class="ov-path" type="text" spellcheck="false" value="${esc(editorState.dbPath)}" /></label>`;
+    $("#ovDbPath").addEventListener("input", scheduleEditorPreview);
+    editorState.lastTextarea = null;
+    return;
+  }
+
+  host.innerHTML = editorState.files
+    .map((f, i) => {
+      const curFmt = f.format || guessFormatFromPath(f.path);
+      const base = basenameOf(f.path);
+      return `<div class="ov-file-card" data-idx="${i}">
+        <div class="ov-file-head">
+          <span class="ov-file-badge">文件 ${i + 1}</span>
+          <span class="ov-file-basename" title="${esc(f.path)}">${esc(base)}</span>
+          <button type="button" class="mini ov-del-btn" data-del="${i}" ${editorState.files.length <= 1 ? "disabled" : ""} title="${editorState.files.length <= 1 ? "至少保留一个文件" : "移除此条写入"}">移除</button>
+        </div>
+        <div class="ov-path-row">
+          <input class="ov-path" type="text" spellcheck="false" value="${esc(f.path)}" placeholder="写入文件路径，如 ~/.claude/settings.json" title="写入位置（支持 ~ 和 %LOCALAPPDATA%）" />
+          <select class="ov-format" title="内容格式（JSON 文件也可选纯文本原样写入）">
+            ${[["json", "JSON"], ["toml", "TOML"], ["yaml", "YAML"], ["text", "纯文本"]]
+              .map(([v, l]) => `<option value="${v}" ${curFmt === v ? "selected" : ""}>${l}</option>`)
+              .join("")}
+          </select>
+          <select class="ov-merge" title="整文件写入：下方内容直接写入文件（预填已含原有配置）；片段合并：只把下方字段合并进现有文件">
+            <option value="replace" ${!f.merge ? "selected" : ""}>整文件写入</option>
+            <option value="merge" ${f.merge ? "selected" : ""}>片段合并</option>
+          </select>
+        </div>
+        <textarea class="ov-content" rows="9" spellcheck="false" placeholder="输入要写入或合并的内容（支持上方变量）">${esc(f.content)}</textarea>
+      </div>`;
+    })
+    .join("");
+
+  $$(".ov-file-card", host).forEach((card, idx) => {
+    const pathIn = $(".ov-path", card);
+    const contentTa = $(".ov-content", card);
+    const fmtSel = $(".ov-format", card);
+    const mergeSel = $(".ov-merge", card);
+
+    pathIn.addEventListener("input", () => {
+      $(".ov-file-basename", card).textContent = basenameOf(pathIn.value);
+      scheduleEditorPreview();
+    });
+    contentTa.addEventListener("focus", () => {
+      editorState.lastTextarea = contentTa;
+    });
+    contentTa.addEventListener("input", () => {
+      fitOvTextarea(contentTa);
+      scheduleEditorPreview();
+    });
+    fmtSel.addEventListener("change", scheduleEditorPreview);
+    mergeSel.addEventListener("change", scheduleEditorPreview);
+
+    const delBtn = $(".ov-del-btn", card);
+    if (delBtn) {
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        readEditorDom();
+        editorState.files.splice(idx, 1);
+        renderEditorFiles();
+        scheduleEditorPreview();
+      });
+    }
+  });
+  editorState.lastTextarea = $(".ov-content", host) || null;
+  $$(".ov-content", host).forEach(fitOvTextarea);
+}
+
+function insertEditorVar(text) {
+  if (!editorState) return;
+  const ta = editorState.lastTextarea && document.contains(editorState.lastTextarea) ? editorState.lastTextarea : $(".ov-content");
+  if (!ta) return;
+  const s = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+  const e = typeof ta.selectionEnd === "number" ? ta.selectionEnd : ta.value.length;
+  ta.value = ta.value.slice(0, s) + text + ta.value.slice(e);
+  ta.selectionStart = ta.selectionEnd = s + text.length;
+  ta.focus();
+  scheduleEditorPreview();
+}
+
+async function runEditorPreview() {
+  if (!editorState) return;
+  readEditorDom();
+  const seq = ++editorState.seq;
+  const st = editorState;
+  const overrideCfg = { enabled: true, files: st.files, db_path: st.dbPath || "" };
+  let res;
+  try {
+    res = await invoke("preview_target_override", {
+      id: st.id,
+      key: effectiveKey(),
+      overrideCfg,
+      settings: collectSettings(),
+    });
+  } catch (e) {
+    if (editorState === st && seq === st.seq) {
+      renderEditorPreviewResult({ ok: false, error: String(e), files: [], details: [], warnings: [] });
+    }
+    return;
+  }
+  if (editorState === st && seq === st.seq) renderEditorPreviewResult(res);
+}
+
+function renderEditorPreviewResult(res) {
+  if (!editorState) return;
+  editorState.preview = res;
+  const body = $("#ovPrevBody");
+  if (!body) return;
+  if (!res.ok) {
+    body.innerHTML = `<div class="ov-err-box"><strong>无法生成写入预览</strong><div>${esc(res.error || "请检查内容格式")}</div></div>` +
+      `<div class="ov-prev-hint">修正上方路径或 ${editorState.isCcswitch ? "数据库路径" : "JSON / TOML / YAML 语法"} 后会自动重新预览；存在错误时无法保存。</div>`;
+    return;
+  }
+
+  const details = res.details || [];
+  const files = res.files || [];
+  if (!details.length) {
+    body.innerHTML = '<div class="ov-prev-hint">没有需要预览的文件条目。</div>';
+    return;
+  }
+  if (editorState.prevFileIdx >= details.length) editorState.prevFileIdx = 0;
+  const idx = editorState.prevFileIdx;
+  const d = details[idx];
+  const f = files[idx] || { changes: [] };
+
+  let h = "";
+  if (details.length > 1) {
+    h += '<div class="ov-prev-chips">' +
+      details
+        .map((x, i) => `<button type="button" class="ov-prev-chip${i === idx ? " on" : ""}" data-pv-idx="${i}" title="${esc(x.path)}">${esc(basenameOf(x.path))}</button>`)
+        .join("") +
+      "</div>";
+  }
+
+  h += `<div class="ov-prev-file-line"><span class="badge ${esc(d.action)}">${esc(OV_BADGE[d.action] || d.action)}</span><span class="ov-prev-mode">${d.merge ? "合并写入" : d.action === "db" ? "数据库写入" : "整文件写入"}</span><span class="ov-prev-fmt">${fmtLabel(d.format)}</span></div>`;
+  h += `<div class="ov-prev-path" title="${esc(d.path)}">${esc(d.path)}</div>`;
+
+  if (!editorState.showBefore && f.changes && f.changes.length) {
+    const rows = f.changes.slice(0, 14);
+    h += '<table class="changes ov-chg-table"><thead><tr><th>字段</th><th>原值</th><th>新值</th></tr></thead><tbody>' +
+      rows.map((c) => `<tr><td class="f" title="${esc(c.field)}">${esc(c.field)}</td><td class="b" title="${esc(c.before)}">${esc(c.before)}</td><td class="a" title="${esc(c.after)}">${esc(c.after)}</td></tr>`).join("") +
+      "</tbody></table>";
+    if (f.changes.length > rows.length) h += `<div class="ov-prev-hint">另有 ${f.changes.length - rows.length} 处字段变动，完整结果见下方内容。</div>`;
+  }
+
+  const shown = editorState.showBefore ? (d.before || "（原文件不存在或为空）") : d.after;
+  h += `<div class="ov-pre-wrap"><div class="ov-pre-label">${editorState.showBefore ? "写入前文件原文" : "写入后完整文件内容（Key 已打码）"}</div><pre class="ov-pre">${esc(shown)}</pre></div>`;
+
+  for (const w of (res.warnings || []).slice(0, 4)) {
+    h += `<div class="warn-line">${esc(w)}</div>`;
+  }
+  body.innerHTML = h;
+
+  $$("[data-pv-idx]", body).forEach((b) =>
+    b.addEventListener("click", () => {
+      editorState.prevFileIdx = Number(b.dataset.pvIdx) || 0;
+      renderEditorPreviewResult(editorState.preview);
+    })
+  );
+}
+
+async function saveEditorOverride() {
+  if (!editorState || busy) return;
+  const st = editorState;
+  readEditorDom();
+  if (!st.isCcswitch && !st.files.length) {
+    toast("请至少保留一个写入文件，或点击「恢复默认适配器」");
+    return;
+  }
+  const saveBtn = $("#ovSaveBtn");
+  if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "校验中…"; }
+  try {
+    const ov = { enabled: true, files: st.files, db_path: st.dbPath || "" };
+    const check = await invoke("preview_target_override", {
+      id: st.id,
+      key: effectiveKey(),
+      overrideCfg: ov,
+      settings: collectSettings(),
+    });
+    if (!check.ok) {
+      renderEditorPreviewResult(check);
+      toast("存在写入预览错误，请先修正再保存");
+      return;
+    }
+    if (!settings) settings = { ...FALLBACK_SETTINGS };
+    settings.target_overrides = { ...(settings.target_overrides || {}), [st.id]: ov };
+    settings = collectSettings();
+    await invoke("save_settings", { settings });
+    renderTargets();
+    closeModal();
+    toast(`已保存「${st.name}」的自定义写入规则`);
+  } catch (e) {
+    toast("保存失败：" + String(e).replace(/^Error:\s*/, ""));
+  } finally {
+    if (saveBtn && document.contains(saveBtn)) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "保存并启用自定义";
+    }
+  }
+}
+
+async function resetEditorDefault() {
+  if (!editorState) return;
+  const st = editorState;
+  try {
+    if (!settings) settings = { ...FALLBACK_SETTINGS };
+    settings.target_overrides = { ...(settings.target_overrides || {}) };
+    delete settings.target_overrides[st.id];
+    settings = collectSettings();
+    await invoke("save_settings", { settings });
+    renderTargets();
+    closeModal();
+    toast(`已恢复「${st.name}」的内置默认适配器`);
+  } catch (e) {
+    toast("恢复失败：" + String(e).replace(/^Error:\s*/, ""));
+  }
+}
+
+async function openTargetEditor(id) {
+  const t = targets.find((x) => x.id === id);
+  if (!t) return;
+  $("#modalTitle").textContent = `编辑写入规则 · ${t.name}`;
+  $("#modalSub").textContent = "自定义写入文件位置与内容，右侧实时预览写入结果；不影响其他应用";
+  $("#modal").classList.add("modal-xl");
+  $("#overlay").hidden = false;
+
+  const foot = $("#modalFoot");
+  foot.classList.add("ov-foot");
+  foot.innerHTML =
+    '<div class="foot-left"><button type="button" class="btn" id="ovResetBtn" title="清除该应用的自定义规则，回到内置适配器">恢复默认适配器</button></div>' +
+    '<div class="foot-right">' +
+    (id === "ccswitch" ? "" : '<button type="button" class="btn" id="ovTplBtn" title="按当前 Key、地址与模型重新生成默认内容">重新载入模板</button>') +
+    '<button type="button" class="btn" id="ovCancelBtn">取消</button>' +
+    '<button type="button" class="primary small" id="ovSaveBtn">保存并启用自定义</button>' +
+    "</div>";
+
+  editorState = {
+    id,
+    name: t.name,
+    isCcswitch: id === "ccswitch",
+    dbPath: "",
+    files: [],
+    showBefore: false,
+    prevFileIdx: 0,
+    preview: null,
+    seq: 0,
+    timer: null,
+    lastTextarea: null,
+    draftWarnings: [],
+    draftNote: "",
+  };
+
+  $("#modalBody").innerHTML =
+    `<div class="ov-top-bar">
+      <div class="ov-logo-box"><img src="assets/logos/${esc(APP_LOGOS[id] || "claude_code.svg")}" alt="" /></div>
+      <div class="ov-top-text">
+        <div class="ov-top-title">写入规则编辑 <span class="ov-state-pill" id="ovModePill">自定义模式</span></div>
+        <div class="ov-top-sub">路径支持 ~ 和 %LOCALAPPDATA%；「整文件写入」直接写入下方完整内容，「片段合并」把下方字段合并进原文件（合并时字段值设为 null 可删除该字段）。</div>
+      </div>
+    </div>` +
+    `<div class="ov-var-bar" id="ovVarBar"><span class="ov-var-label">点击插入变量：</span>` +
+    OV_VARS.map(([v, label]) => `<button type="button" class="ov-var-chip" data-var="${esc(v)}" title="${esc(v)}">${esc(label)} <code>${esc(v)}</code></button>`).join("") +
+    `</div>` +
+    `<div class="ov-editor-grid">
+      <div class="ov-editor-col">
+        <div id="ovFilesList" class="ov-files-list"><div class="ov-loading">正在读取默认配置模板…</div></div>
+        <button type="button" class="ov-add-btn" id="ovAddFileBtn" ${id === "ccswitch" ? "hidden" : ""}>+ 添加另一个写入文件</button>
+      </div>
+      <div class="ov-prev-col">
+        <div class="ov-prev-bar">
+          <span class="ov-prev-title">写入预览</span>
+          <div class="seg-filter ov-pv-seg" id="ovViewSeg">
+            <button type="button" data-pv="after" class="on">写入后</button>
+            <button type="button" data-pv="before">原文件</button>
+          </div>
+          <button type="button" class="mini" id="ovRefreshBtn">刷新预览</button>
+        </div>
+        <div id="ovPrevBody" class="ov-prev-body"><div class="ov-loading">正在生成预览…</div></div>
+      </div>
+    </div>`;
+
+  // 隐藏顶栏通用「关闭」以外的默认按钮？保留 modalClose 便于右上角关闭
+  $$("#ovVarBar [data-var]").forEach((b) => b.addEventListener("click", () => insertEditorVar(b.dataset.var)));
+  $$("#ovViewSeg button").forEach((b) =>
+    b.addEventListener("click", () => {
+      editorState.showBefore = b.dataset.pv === "before";
+      $$("#ovViewSeg button").forEach((x) => x.classList.toggle("on", x === b));
+      if (editorState.preview) renderEditorPreviewResult(editorState.preview);
+    })
+  );
+  $("#ovRefreshBtn").addEventListener("click", runEditorPreview);
+  $("#ovAddFileBtn").addEventListener("click", () => {
+    readEditorDom();
+    editorState.files.push({ path: "", content: '{\n  \n}', format: "json", merge: true });
+    renderEditorFiles();
+    scheduleEditorPreview();
+  });
+  $("#ovResetBtn").addEventListener("click", resetEditorDefault);
+  $("#ovCancelBtn").addEventListener("click", closeModal);
+  $("#ovSaveBtn").addEventListener("click", saveEditorOverride);
+  const tplBtn = $("#ovTplBtn");
+  if (tplBtn) {
+    tplBtn.addEventListener("click", async () => {
+      tplBtn.disabled = true;
+      try {
+        await loadDraftIntoEditor();
+        renderEditorFiles();
+        await runEditorPreview();
+        toast("已按当前 Key 与设置重新载入默认模板");
+      } catch (e) {
+        toast("载入模板失败：" + e);
+      } finally {
+        tplBtn.disabled = false;
+      }
+    });
+  }
+
+  try {
+    const saved = settings && settings.target_overrides ? settings.target_overrides[id] : null;
+    if (saved && (saved.enabled || (saved.files && saved.files.length) || saved.db_path)) {
+      editorState.dbPath = saved.db_path || "";
+      editorState.files = (saved.files || []).map((f) => ({
+        path: f.path || "",
+        content: f.content || "",
+        format: f.format || guessFormatFromPath(f.path),
+        merge: !!f.merge,
+      }));
+      editorState.draftNote = editorState.isCcswitch
+        ? "CC Switch 写入的是 SQLite 数据库，可自定义数据库路径；预览区展示将写入的供应商 JSON。已载入之前保存的自定义规则。"
+        : "已载入你之前保存的自定义规则；点「重新载入模板」可按当前设置回到默认模板。";
+    } else {
+      await loadDraftIntoEditor();
+    }
+    if (!editorState || editorState.id !== id) return;
+    renderEditorFiles();
+    await runEditorPreview();
+  } catch (e) {
+    const box = $("#ovFilesList");
+    if (box && editorState) box.innerHTML = `<div class="ov-err-box">读取模板失败：${esc(String(e))}</div>`;
+  }
 }
 
 /* ---------------- history ---------------- */
@@ -773,6 +1270,14 @@ async function init() {
     const el = document.getElementById(id);
     if (el) el.addEventListener("input", scheduleSave);
   }
+  refreshSiteLabel();
+  $("#siteBase").addEventListener("input", refreshSiteLabel);
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-open-site]");
+    if (!btn) return;
+    e.stopPropagation();
+    openExternalSite();
+  });
   $("#previewBtn").addEventListener("click", onPreview);
   $("#modalClose").addEventListener("click", closeModal);
   $("#overlay").addEventListener("click", (e) => {
