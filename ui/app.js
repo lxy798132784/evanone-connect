@@ -603,3 +603,31 @@ async function init() {
 }
 
 init();
+
+/* ---------------- 纯主题切换（不涉及业务逻辑） ---------------- */
+(function initTheme() {
+  const root = document.documentElement;
+  const label = document.getElementById("themeLabel");
+  const btn = document.getElementById("themeToggle");
+  const apply = (t, persist = false) => {
+    const theme = t === "light" ? "light" : "dark";
+    root.setAttribute("data-theme", theme);
+    if (label) label.textContent = theme === "dark" ? "深色" : "浅色";
+    if (persist) {
+      try { localStorage.setItem("evanone.theme", theme); } catch (e) { /* 忽略存储失败 */ }
+    }
+  };
+  let initial = root.getAttribute("data-theme") || "dark";
+  try {
+    const saved = localStorage.getItem("evanone.theme");
+    if (saved === "light" || saved === "dark") initial = saved;
+    const q = new URLSearchParams(location.search).get("theme");
+    if (q === "light" || q === "dark") initial = q;
+  } catch (e) { /* 忽略读取失败 */ }
+  apply(initial, false);
+  if (btn) {
+    btn.addEventListener("click", () => {
+      apply(root.getAttribute("data-theme") === "dark" ? "light" : "dark", true);
+    });
+  }
+})();

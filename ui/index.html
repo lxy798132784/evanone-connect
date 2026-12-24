@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -16,7 +16,14 @@
           <div class="brand-sub">把 evanone 的 Key 一键接入本地的 AI 编程工具 · 支持 CLI 与桌面版</div>
         </div>
       </div>
-      <div class="home-chip" id="homeChip" title="配置主目录"></div>
+      <div class="top-tools">
+        <div class="home-chip" id="homeChip" title="配置主目录"></div>
+        <button id="themeToggle" class="theme-btn" type="button" title="切换浅色 Warm Paper / 深色 Dark Lab">
+          <svg class="ico-moon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          <svg class="ico-sun" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <span id="themeLabel">深色</span>
+        </button>
+      </div>
     </header>
 
     <section class="card">
