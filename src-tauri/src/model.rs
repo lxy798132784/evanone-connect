@@ -22,6 +22,8 @@ pub struct Settings {
     pub claude_haiku: String,
     /// Codex: model（留空则不改）
     pub codex_model: String,
+    /// Gemini CLI: GEMINI_MODEL（留空则不改）
+    pub gemini_model: String,
     /// 旧版字段：未拉取过模型列表时的 OpenCode 模型兜底
     pub opencode_models: Vec<String>,
     /// 最近一次从接口拉取到的模型列表
@@ -48,6 +50,7 @@ impl Default for Settings {
             claude_sonnet: String::new(),
             claude_haiku: String::new(),
             codex_model: String::new(),
+            gemini_model: String::new(),
             opencode_models: Vec::new(),
             models: Vec::new(),
             disabled_models: Vec::new(),

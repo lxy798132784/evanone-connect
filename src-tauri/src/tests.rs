@@ -1,4 +1,4 @@
-use crate::adapters::{self, ccswitch, claude, claude_desktop, codex, opencode, Ctx, WriteJob, SLUG};
+use crate::adapters::{self, ccswitch, claude, claude_desktop, codebuddy, codex, gemini_cli, hermes, models_json, openclaw, opencode, pi, workbuddy, Ctx, WriteJob, SLUG};
 use crate::fsutil::{mask, strip_jsonc};
 use crate::model::Settings;
 use rusqlite::Connection;
@@ -728,4 +728,220 @@ fn real_fetch_models_invalid_key() {
         .unwrap_err();
     println!("fetch_models err = {e}");
     assert!(e.contains("没能获取到模型列表") && e.contains("401"), "unexpected error: {e}");
+}
+
+
+/* -------------------- 第二批适配器（Gemini / WorkBuddy / CodeBuddy / OpenClaw / Hermes / pi） -------------------- */
+
+#[test]
+fn gemini_env_merges_and_preserves() {
+    let home = tmp_home("gem");
+    let dir = home.join(".gemini");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(".env");
+    std::fs::write(&p, "# my gemini env\nFOO=bar\nexport GEMINI_API_KEY=old-key-000000\nGEMINI_MODEL=gemini-old\n").unwrap();
+
+    let mut c = ctx();
+    c.gemini_model = "gemini-2.5-pro".into();
+    let out = gemini_cli::build(&home, &c);
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    assert!(content.contains("FOO=bar"), "other vars kept:\n{content}");
+    assert!(content.contains("# my gemini env"));
+    assert!(content.contains("GEMINI_API_KEY=sk-test-1234567890abcdef"));
+    assert!(content.contains("GOOGLE_GEMINI_BASE_URL=https://api.evanone.com"));
+    assert!(content.contains("GEMINI_MODEL=gemini-2.5-pro"));
+    assert!(!content.contains("old-key-000000"));
+    let dump = serde_json::to_string(&out.plan).unwrap();
+    assert!(!dump.contains("sk-test-1234567890abcdef"), "key must be masked in plan");
+
+    std::fs::write(&p, content).unwrap();
+    let out2 = gemini_cli::build(&home, &c);
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn workbuddy_models_json_additive_and_idempotent() {
+    let home = tmp_home("wb");
+    let dir = home.join(".workbuddy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("models.json");
+    std::fs::write(
+        &p,
+        r#"{"models":[{"id":"user-model","name":"Mine","vendor":"Me","url":"https://x/v1/chat/completions","apiKey":"sk-user"},
+                      {"id":"stale","name":"Evanone","vendor":"Evanone","url":"https://old","apiKey":"sk-x","ccSwitchProviderId":"evanone"}],
+            "availableModels":["user-model"]}"#,
+    )
+    .unwrap();
+
+    let spec = models_json::Spec { id: workbuddy::ID, name: workbuddy::NAME, desc: workbuddy::DESC, hint: workbuddy::HINT };
+    let out = models_json::build(&spec, &p, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    let arr = v["models"].as_array().unwrap();
+    // 用户条目保留 + 旧的 evanone 条目被替换为 2 个启用模型
+    assert_eq!(arr.len(), 3);
+    assert_eq!(arr[0]["id"], "user-model");
+    let ours: Vec<&serde_json::Value> = arr.iter().filter(|e| e["ccSwitchProviderId"] == "evanone").collect();
+    assert_eq!(ours.len(), 2);
+    assert_eq!(ours[0]["id"], "claude-sonnet-4-6");
+    assert_eq!(ours[0]["url"], "https://api.evanone.com/v1"); // WorkBuddy：url 写到 /v1（与实测一致）
+    assert_eq!(ours[0]["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(ours[0]["vendor"], "Evanone");
+    // availableModels 非空 → 追加我们的模型
+    let avail: Vec<&str> = v["availableModels"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    assert_eq!(avail, vec!["user-model", "claude-sonnet-4-6", "claude-opus-4-6"]);
+
+    std::fs::write(&p, content).unwrap();
+    let out2 = models_json::build(&spec, &p, &ctx());
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn codebuddy_models_json_creates_from_scratch() {
+    let home = tmp_home("cb");
+    let p = home.join(".codebuddy").join("models.json");
+    let spec = models_json::Spec { id: codebuddy::ID, name: codebuddy::NAME, desc: codebuddy::DESC, hint: codebuddy::HINT };
+    let out = models_json::build(&spec, &p, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should create");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["models"].as_array().unwrap().len(), 2);
+    assert_eq!(v["models"][0]["id"], "claude-sonnet-4-6");
+}
+
+#[test]
+fn models_json_without_enabled_models_is_noop_with_warning() {
+    let home = tmp_home("wb2");
+    let mut c = ctx();
+    c.models_enabled = vec![];
+    let spec = models_json::Spec { id: workbuddy::ID, name: workbuddy::NAME, desc: workbuddy::DESC, hint: workbuddy::HINT };
+    let out = models_json::build(&spec, &home.join("models.json"), &c);
+    assert!(out.plan.ok);
+    assert!(out.writes.is_empty());
+    assert!(!out.plan.warnings.is_empty());
+}
+
+#[test]
+fn openclaw_json5_merge_and_primary() {
+    let home = tmp_home("oc");
+    let dir = home.join(".openclaw");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("openclaw.json");
+    std::fs::write(
+        &p,
+        "{\n  // 用户注释\n  gateway: { mode: 'local', port: 18789 },\n  models: { mode: 'merge', providers: { other: { baseUrl: 'https://o/v1', apiKey: 'k', api: 'openai-completions', models: [{ id: 'm1' }] } } },\n  agents: { defaults: { model: { primary: 'other/m1' } } },\n}\n",
+    )
+    .unwrap();
+
+    let out = openclaw::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["gateway"]["port"], 18789);
+    assert_eq!(v["models"]["providers"]["other"]["baseUrl"], "https://o/v1");
+    let ev = &v["models"]["providers"][SLUG];
+    assert_eq!(ev["baseUrl"], "https://api.evanone.com/v1");
+    assert_eq!(ev["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(ev["api"], "openai-completions");
+    assert_eq!(ev["models"][0]["id"], "claude-sonnet-4-6");
+    assert_eq!(v["agents"]["defaults"]["model"]["primary"], "evanone/claude-sonnet-4-6");
+    assert!(!out.plan.warnings.is_empty(), "json5 comment loss should be warned");
+
+    std::fs::write(&p, content).unwrap();
+    let out2 = openclaw::build(&home, &ctx());
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn hermes_yaml_merge_and_idempotent() {
+    let home = tmp_home("hm");
+    let dir = home.join("AppData").join("Local").join("hermes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.yaml");
+    std::fs::write(
+        &p,
+        "model:\n  default: old/model\n  provider: openrouter\n  base_url: https://openrouter.ai/api/v1\nagent:\n  max_turns: 50\ncustom_providers:\n  - name: openrouter\n    base_url: https://openrouter.ai/api/v1\n    api_key: sk-or-x\n",
+    )
+    .unwrap();
+
+    let out = hermes::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_yaml::from_str(&content).unwrap();
+    assert_eq!(v["model"]["provider"], "evanone");
+    assert_eq!(v["model"]["default"], "claude-sonnet-4-6");
+    assert_eq!(v["model"]["base_url"], "https://api.evanone.com/v1");
+    assert_eq!(v["agent"]["max_turns"], 50);
+    let cps = v["custom_providers"].as_array().unwrap();
+    assert_eq!(cps.len(), 2);
+    assert_eq!(cps[0]["name"], "openrouter");
+    let ours = cps.iter().find(|x| x["name"] == "Evanone").expect("our entry");
+    assert_eq!(ours["base_url"], "https://api.evanone.com/v1");
+    assert_eq!(ours["api_key"], "sk-test-1234567890abcdef");
+    assert_eq!(ours["model"], "claude-sonnet-4-6");
+    assert!(ours["models"].get("claude-opus-4-6").is_some());
+    assert!(!out.plan.warnings.is_empty(), "yaml comment loss warning expected");
+
+    std::fs::write(&p, content).unwrap();
+    let out2 = hermes::build(&home, &ctx());
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn pi_models_merge_and_idempotent() {
+    let home = tmp_home("pi");
+    let dir = home.join(".pi").join("agent");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("models.json");
+    std::fs::write(&p, r#"{"providers":{"anthropic":{"baseUrl":"https://api.anthropic.com","apiKey":"x"}}}"#).unwrap();
+
+    let out = pi::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert!(v["providers"]["anthropic"].is_object());
+    let ev = &v["providers"][SLUG];
+    assert_eq!(ev["baseUrl"], "https://api.evanone.com/v1");
+    assert_eq!(ev["api"], "openai-completions");
+    assert_eq!(ev["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(ev["models"][1]["id"], "claude-opus-4-6");
+
+    std::fs::write(&p, content).unwrap();
+    let out2 = pi::build(&home, &ctx());
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+
+
+#[test]
+fn workbuddy_real_array_shape() {
+    // 与本机 ~/.workbuddy/models.json 实测一致的顶层数组形态
+    let home = tmp_home("wb3");
+    let p = home.join("models.json");
+    std::fs::write(
+        &p,
+        r#"[{"id":"Qwen4","name":"Qwen4","vendor":"Custom","url":"http://127.0.0.1:8081/v1","apiKey":"sk-user","supportsToolCall":true,"supportsImages":true,"supportsReasoning":true,"useCustomProtocol":false,"maxInputTokens":262144,"maxOutputTokens":65536}]"#,
+    )
+    .unwrap();
+    let spec = models_json::Spec { id: workbuddy::ID, name: workbuddy::NAME, desc: workbuddy::DESC, hint: workbuddy::HINT };
+    let out = models_json::build(&spec, &p, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert!(v.is_array(), "must stay a top-level array");
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 3);
+    assert_eq!(arr[0]["id"], "Qwen4");
+    assert_eq!(arr[0]["maxInputTokens"], 262144, "user entry untouched");
+    let ours: Vec<&serde_json::Value> = arr.iter().filter(|e| e["ccSwitchProviderId"] == "evanone").collect();
+    assert_eq!(ours.len(), 2);
+    assert_eq!(ours[0]["supportsToolCall"], true);
+    assert_eq!(ours[0]["url"], "https://api.evanone.com/v1");
+    assert_eq!(ours[0]["apiKey"], "sk-test-1234567890abcdef");
+
+    std::fs::write(&p, content).unwrap();
+    let out2 = models_json::build(&spec, &p, &ctx());
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
 }

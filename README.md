@@ -24,17 +24,25 @@
 
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
+本机已支持 **11 个**：
+
 | 应用 | 形态 | 写入位置 | 写入内容 |
 |---|---|---|---|
-| Claude Code | CLI | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL`、`env.ANTHROPIC_AUTH_TOKEN`，可选 `ANTHROPIC_MODEL` 等映射；移除冲突的 `ANTHROPIC_API_KEY`；保留 `permissions` / `hooks` / MCP |
-| Claude 桌面版 | 桌面版（3p 第三方推理） | `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json`、`configLibrary\<id>.json`、`configLibrary\_meta.json` | 确保 `deploymentMode = "3p"`；新增/更新名为 `Evanone` 的 gateway 配置（`inferenceGatewayBaseUrl` / `inferenceGatewayApiKey` / `inferenceModels` = 启用模型）；`_meta.json` 登记条目并把 `appliedId` 指向它，原有条目（如 CC Switch）保留 |
-| Codex | CLI / 桌面版 / Codex++（三者共用） | `~/.codex/config.toml` + `~/.codex/auth.json` | 顶层 `model_provider = "evanone"`、`model`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`）；`auth.json` 的 `OPENAI_API_KEY`；`toml_edit` 就地改，注释与 MCP 保留 |
-| OpenCode | CLI | `~/.config/opencode/opencode.json`（或已有 `.jsonc`） | v2：`providers.evanone`（`@opencode/ai/providers/anthropic-compatible`、`settings.baseURL`、`settings.apiKey`、`models` = 启用模型）+ 顶层 `model`；检测到 v1 改用 `provider` + `npm` |
-| CC Switch | 桌面版 | `~/.cc-switch/cc-switch.db`（SQLite） | 新增/更新 `evanone-claude`、`evanone-codex` 两行（`is_current` 保持 0，不抢当前供应商），表结构校验 + `VACUUM INTO` 快照 + SQL undo |
+| Claude Code | CLI | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` + 可选模型映射；移除冲突的 `ANTHROPIC_API_KEY`；保留 `permissions`/`hooks`/MCP |
+| Claude 桌面版 | 桌面版（3p 第三方推理） | `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json`、`configLibrary\<id>.json`、`_meta.json` | 确保 `deploymentMode = "3p"`；新增/更新名为 `Evanone` 的 gateway 配置（`inferenceGatewayBaseUrl` / `inferenceGatewayApiKey` / `inferenceModels` = 启用模型）；`_meta.json` 登记并指向它，保留其它条目 |
+| Codex | CLI / 桌面版 / Codex++（共用） | `~/.codex/config.toml` + `auth.json` | `model_provider = "evanone"`、`model`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`）；`auth.json` 的 `OPENAI_API_KEY`；`toml_edit` 就地改，注释与 MCP 保留 |
+| OpenCode | CLI | `~/.config/opencode/opencode.json(c)` | v2 `providers.evanone`（`anthropic-compatible`、`settings.baseURL`、`settings.apiKey`、`models` = 启用模型）+ 顶层 `model`；v1 回退 `provider` + `npm` |
+| CC Switch | 桌面版 | `~/.cc-switch/cc-switch.db`（SQLite） | 新增/更新 `evanone-claude`、`evanone-codex` 两行（`is_current` 保持 0）；表结构校验 + `VACUUM INTO` 快照 + SQL undo |
+| Gemini CLI | CLI | `~/.gemini/.env` | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL`（合并已有 `.env`，其余变量逐行保留） |
+| WorkBuddy | 桌面版 | `~/.workbuddy/models.json`（可用 `WORKBUDDY_CONFIG_DIR` 覆盖） | 每个启用模型一条 `{id, name, vendor, url, apiKey, supportsToolCall, supportsImages, supportsReasoning, useCustomProtocol, ccSwitchProviderId}`；兼容顶层数组（本机实测格式）与 `{models, availableModels}` 对象两种形态；只动 `ccSwitchProviderId = "evanone"` 的条目 |
+| CodeBuddy | 桌面版 / CLI | `~/.codebuddy/models.json`（可用 `CODEBUDDY_CONFIG_DIR` 覆盖） | 同上；`url` 写 `{base_openai}/chat/completions`；`availableModels` 非空时自动追加 |
+| OpenClaw | CLI | `~/.openclaw/openclaw.json`（JSON5） | `models.providers.evanone`（`baseUrl` / `apiKey` / `api = "openai-completions"` / `models`）+ `agents.defaults.model.primary = "evanone/<首个启用模型>"`；写回标准 JSON（注释丢失会提示并备份） |
+| Hermes | CLI | `%LOCALAPPDATA%\hermes\config.yaml` | `model.provider = "evanone"`、`model.default`、`model.base_url`；`custom_providers` 新增/更新 `Evanone`（`base_url` / `api_key` / `model` / `models`）；保留其它 YAML 配置（注释丢失会提示并备份） |
+| pi | CLI | `~/.pi/agent/models.json` | `providers.evanone`（`name` / `baseUrl` / `api = "openai-completions"` / `apiKey` / `models`）；只替换自己的 provider，`settings.json` 由 pi 自己管理 |
 
-**安装探测方式**（全部自动，界面直接显示每个形态是否找到）：`~/.claude`、`~/.codex`、`~/.config/opencode`、`~/.cc-switch/cc-switch.db` 等配置目录；`PATH` 与 `%APPDATA%\npm`、`~/.local/bin` 里的 `claude/codex/opencode/gemini`；`%LOCALAPPDATA%\Microsoft\WindowsApps` 与 `%LOCALAPPDATA%\Packages` 里的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*` 等）；开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等）。已检测到的应用默认勾选。
+**安装探测**：配置目录、`PATH` / `%APPDATA%\npm` / `~/.local/bin` 可执行文件、`WindowsApps` / `Packages` 的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*`）、开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等）；找到的应用默认勾选。
 
-规划中（界面已列出、暂不可勾选）：OpenClaw、Hermes、pi、WorkBuddy、CodeBuddy、Gemini CLI。
+**调研完成、待适配**（schema 来源：cc-switch 源码 `src-tauri/src/*_config.rs`）：Kimi Code（`~/.kimi-code/config.toml` 的 provider/model）、ZCode（`~/.zcode/v2/provider_config.json`）、Qoder（`~/.qoder` / `~/.qoder-cn` 的 `settings.json`）、Grok Build（`~/.grok/config.toml`）、DeepSeek Harness（`~/.dsh` 的 profiles `cordis.patch.yml`）、Antigravity（`~/.gemini/config/config.json` 的 Enterprise Gateway）、Oh My Pi（`~/.omp/agent/models.yml`）、MCode（`~/.minimax/config.yaml`）、GitHub Copilot CLI（`~/.copilot/providers.json` BYOK）。
 
 ## 安全与不破坏原配置
 
@@ -59,8 +67,8 @@ evanone-connect/
 │  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
-│  │  ├─ adapters/         mod.rs（注册表/探测） claude.rs claude_desktop.rs codex.rs opencode.rs ccswitch.rs
-│  │  └─ tests.rs          23 项单元/端到端测试 + 1 项本机探测快照（ignored）
+│  │  ├─ adapters/         mod.rs（注册表/探测） claude.rs claude_desktop.rs codex.rs opencode.rs ccswitch.rs gemini_cli.rs models_json.rs(workbuddy/codebuddy) openclaw.rs hermes.rs pi.rs
+│  │  └─ tests.rs          32 项单元/端到端测试 + 4 项联网/本机探测快照（ignored）
 │  └─ icons/
 ├─ dev/                    界面预览生成器（gen_preview.py，模拟后端）与截图
 ├─ dist/                   打包好的安装包
@@ -75,12 +83,12 @@ evanone-connect/
 export PATH="/d/Rust/cargo/bin:$PATH" RUSTUP_HOME='D:/Rust/rustup' CARGO_HOME='D:/Rust/cargo'
 cd evanone-connect
 npm install
-cd src-tauri && cargo test                        # 23 项测试
+cd src-tauri && cargo test                        # 32 项测试
 cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探测结果
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.2.2_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.3.0_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。
@@ -90,8 +98,8 @@ cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 
 - **站点接口已核对（2026-12-25）**：`evanone.com` 为 New API（`v1.0.0-rc.53`），`/api/status` 显示 `server_address=https://api.evanone.com`、`quota_per_unit=500000`（余额换算与默认地址一致）、`password_login_encryption_enabled=false`。`POST /api/user/login` 错误密码返回 HTTP 200 + `{success:false,message}`，与解析逻辑一致；登录 / Key 列表 / 模型拉取同时用本地 Mock 服务器测过。登录成功后的真实返回（access_token 或 session cookie）待用有效账号再确认一次。
 - **默认接口地址**：`https://api.evanone.com` 与 `https://api.evanone.com/v1` 为占位默认值，可在「接入地址与模型映射」修改。
-- **Codex 模型目录**：只写默认 `model`，不伪造 `model_catalog_json`（其 schema 随版本变化，交给 Codex 自己或 Codex++ 生成）。
 - **Claude 桌面版**：只处理 Windows 的 `Claude-3p`（3p 第三方推理）目录；登录态/账号模式（1p）不在本工具范围内。
 - **WSL**：只写 Windows 侧配置，WSL 里的 `~/.claude` 需单独配置。
 - **代码签名**：尚未签名，首次运行可能出现 SmartScreen 提示。
-- **待适配**：OpenClaw、Hermes、pi、WorkBuddy、CodeBuddy、Gemini CLI（本机已装 WorkBuddy / CodeBuddy / DSH，需要定装抓真实配置后补适配器）。
+- **待适配（下一批）**：Kimi Code、ZCode、Qoder、Grok Build、DeepSeek Harness、Antigravity、Oh My Pi、MCode、GitHub Copilot CLI —— 形态与写入位置已从 cc-switch 源码确认，逐个补适配器即可。
+- **Codex 模型目录（model_catalog_json）**：cc-switch 与 Codex++ 的做法都是克隆一份官方模板条目再批量改 `slug/display_name/context_window` 生成 catalog；我们的应用目前只写默认 `model`，不生成 catalog（避免因模板字段随 Codex 版本变化导致解析失败），列为下一步。

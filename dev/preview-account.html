@@ -289,6 +289,7 @@ td.a { color: var(--cyan); }
 .acc-grid input::placeholder { color: #4b5680; }
 #siteBase { font-family: var(--mono); font-size: 12.5px; }
 .acc-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.acc-row .btn { flex: none; white-space: nowrap; }
 .acc-note { font-size: 12px; color: var(--dim); min-width: 0; line-height: 1.5; }
 .acc-note.err { color: var(--danger); }
 
@@ -381,6 +382,7 @@ td.a { color: var(--cyan); }
           <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" list="modelOptions" /></label>
           <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" list="modelOptions" /></label>
           <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Gemini 模型（可选）<input id="geminiModel" type="text" placeholder="GEMINI_MODEL，例如 gemini-2.5-pro" spellcheck="false" list="modelOptions" /></label>
         </div>
       </details>
       <datalist id="modelOptions"></datalist>
@@ -437,26 +439,14 @@ td.a { color: var(--cyan); }
   <div class="toast" id="toast" hidden></div>
   
 <script>
-const MOCK_MODELS = ['claude-haiku-4-5', 'claude-opus-4-6', 'claude-sonnet-4-6', 'deepseek-v3.2', 'gemini-2.5-pro', 'gpt-5.4-codex', 'gpt-5.4-mini', 'kimi-k2.5'];
+const MOCK_MODELS = ['claude-haiku-4-5', 'claude-opus-4-6', 'claude-sonnet-4-6', 'deepseek-v3.2', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gpt-5.4-codex', 'gpt-5.4-mini', 'kimi-k2.5'];
 const MOCK_SETTINGS = {
   provider_name: "Evanone", base_anthropic: "https://api.evanone.com", base_openai: "https://api.evanone.com/v1",
   site_base: "https://evanone.com", username: "", login_mode: "manual",
   claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "", codex_model: "",
   opencode_models: [], models: [], disabled_models: [], opencode_auth: "apiKey", remember_key: false, saved_key: ""
 };
-const MOCK_TARGETS = [
-  { id: "claude_code", name: "Claude Code", description: "写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN），Claude Code CLI 使用", path_hint: "~/.claude/settings.json", installed: true, supported: true, notes: [], surfaces: [{ kind: "cli", name: "CLI", installed: true }] },
-  { id: "claude_desktop", name: "Claude 桌面版", description: "写入 Claude 桌面版的第三方推理（3p）配置：%LOCALAPPDATA%\\Claude-3p\\configLibrary，并把模型列表设为你在上面启用的模型", path_hint: "%LOCALAPPDATA%\\Claude-3p\\configLibrary", installed: true, supported: true, notes: [], surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
-  { id: "codex", name: "Codex", description: "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json（CLI / 桌面版 / Codex++ 共用）", path_hint: "~/.codex/config.toml", installed: true, supported: true, notes: [], surfaces: [{ kind: "cli", name: "CLI", installed: true }, { kind: "desktop", name: "桌面版", installed: true }, { kind: "host", name: "Codex++", installed: true }] },
-  { id: "opencode", name: "OpenCode", description: "在 ~/.config/opencode/opencode.json 注册 evanone 供应商并设为默认模型", path_hint: "~/.config/opencode/opencode.json", installed: false, supported: true, notes: [], surfaces: [{ kind: "cli", name: "CLI", installed: false }] },
-  { id: "ccswitch", name: "CC Switch", description: "把 Evanone 写入 CC Switch 的供应商列表（Claude + Codex 两组），在 CC Switch 里点启用", path_hint: "~/.cc-switch/cc-switch.db", installed: true, supported: true, notes: [], surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
-  { id: "openclaw", name: "OpenClaw", installed: false, supported: false, surfaces: [{ kind: "cli", name: "CLI", installed: false }] },
-  { id: "hermes", name: "Hermes", installed: false, supported: false, surfaces: [] },
-  { id: "pi", name: "pi", installed: false, supported: false, surfaces: [] },
-  { id: "workbuddy", name: "WorkBuddy", installed: true, supported: false, surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
-  { id: "codebuddy", name: "CodeBuddy", installed: true, supported: false, surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
-  { id: "gemini_cli", name: "Gemini CLI", installed: true, supported: false, surfaces: [{ kind: "cli", name: "CLI", installed: true }] }
-];
+const MOCK_TARGETS = [{"id": "claude_code", "name": "Claude Code", "description": "写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN），Claude Code CLI 使用", "path_hint": "~/.claude/settings.json", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": true}]}, {"id": "claude_desktop", "name": "Claude 桌面版", "description": "写入 Claude 桌面版的第三方推理（3p）配置：%LOCALAPPDATA%\\Claude-3p\\configLibrary，并把模型列表设为你在上面启用的模型", "path_hint": "%LOCALAPPDATA%\\Claude-3p\\configLibrary", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "desktop", "name": "桌面版", "installed": true}]}, {"id": "codex", "name": "Codex", "description": "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json（CLI / 桌面版 / Codex++ 共用）", "path_hint": "~/.codex/config.toml", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": false}, {"kind": "desktop", "name": "桌面版", "installed": true}, {"kind": "host", "name": "Codex++", "installed": true}]}, {"id": "opencode", "name": "OpenCode", "description": "在 ~/.config/opencode/opencode.json 注册 evanone 供应商并设为默认模型", "path_hint": "~/.config/opencode/opencode.json", "installed": false, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": false}]}, {"id": "ccswitch", "name": "CC Switch", "description": "把 Evanone 写入 CC Switch 的供应商列表（Claude + Codex 两组），在 CC Switch 里点启用", "path_hint": "~/.cc-switch/cc-switch.db", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "desktop", "name": "桌面版", "installed": true}]}, {"id": "gemini_cli", "name": "Gemini CLI", "description": "写入 ~/.gemini/.env：GEMINI_API_KEY、GOOGLE_GEMINI_BASE_URL、GEMINI_MODEL", "path_hint": "~/.gemini/.env", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": true}]}, {"id": "workbuddy", "name": "WorkBuddy", "description": "写入 ~/.workbuddy/models.json：为每个启用的模型加一条自定义模型（Evanone）", "path_hint": "~/.workbuddy/models.json", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "desktop", "name": "桌面版", "installed": true}]}, {"id": "codebuddy", "name": "CodeBuddy", "description": "写入 ~/.codebuddy/models.json：为每个启用的模型加一条自定义模型（Evanone）", "path_hint": "~/.codebuddy/models.json", "installed": true, "supported": true, "notes": [], "surfaces": [{"kind": "desktop", "name": "桌面版", "installed": true}]}, {"id": "openclaw", "name": "OpenClaw", "description": "写入 ~/.openclaw/openclaw.json（JSON5）：models.providers.evanone 并把默认模型指向 evanone", "path_hint": "~/.openclaw/openclaw.json", "installed": false, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": false}]}, {"id": "hermes", "name": "Hermes", "description": "写入 %LOCALAPPDATA%\\hermes\\config.yaml：model 块 + custom_providers 新增 Evanone", "path_hint": "%LOCALAPPDATA%\\hermes\\config.yaml", "installed": false, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": false}]}, {"id": "pi", "name": "pi", "description": "写入 ~/.pi/agent/models.json 的 providers.evanone（baseUrl / api / apiKey / models）", "path_hint": "~/.pi/agent/models.json", "installed": false, "supported": true, "notes": [], "surfaces": [{"kind": "cli", "name": "CLI", "installed": false}]}, {"id": "kimi", "name": "Kimi Code", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "zcode", "name": "ZCode", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "qoder", "name": "Qoder", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "grok_build", "name": "Grok Build", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "dsh", "name": "DeepSeek Harness", "description": "", "path_hint": "待适配", "installed": true, "supported": false, "notes": [], "surfaces": []}, {"id": "agy", "name": "Antigravity", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "omp", "name": "Oh My Pi (omp)", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "mcode", "name": "MCode", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}, {"id": "copilot_cli", "name": "GitHub Copilot CLI", "description": "", "path_hint": "待适配", "installed": false, "supported": false, "notes": [], "surfaces": []}];
 const MOCK_PLANS = [
   { id: "claude_code", name: "Claude Code", ok: true, error: null, files: [{ path: "C:\\Users\\19635\\.claude\\settings.json", action: "modify", changes: [
       { field: "env.ANTHROPIC_BASE_URL", before: "（未设置）", after: "https://api.evanone.com" },
@@ -537,7 +527,7 @@ const esc = (s) =>
 const BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: "写入数据库" };
 const ADV_FIELDS = [
   "providerName", "codexModel", "baseAnthropic", "baseOpenai", "siteBase", "accUser",
-  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku",
+  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku", "geminiModel",
 ];
 const FALLBACK_SETTINGS = {
   provider_name: "Evanone",
@@ -547,7 +537,7 @@ const FALLBACK_SETTINGS = {
   username: "",
   login_mode: "manual",
   claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
-  codex_model: "", opencode_models: [], models: [], disabled_models: [],
+  codex_model: "", gemini_model: "", opencode_models: [], models: [], disabled_models: [],
   opencode_auth: "apiKey", remember_key: false, saved_key: "",
 };
 
@@ -589,6 +579,7 @@ function fillSettings(s) {
   $("#claudeSonnet").value = s.claude_sonnet || "";
   $("#claudeHaiku").value = s.claude_haiku || "";
   $("#codexModel").value = s.codex_model || "";
+  $("#geminiModel").value = s.gemini_model || "";
   $("#rememberKey").checked = !!s.remember_key;
   if (s.remember_key && s.saved_key) $("#key").value = s.saved_key;
 }
@@ -608,6 +599,7 @@ function collectSettings() {
     claude_sonnet: $("#claudeSonnet").value.trim(),
     claude_haiku: $("#claudeHaiku").value.trim(),
     codex_model: $("#codexModel").value.trim(),
+    gemini_model: $("#geminiModel").value.trim(),
     opencode_models: [],
     models: (settings && settings.models) || [],
     disabled_models: Array.from(disabledModels),
@@ -617,6 +609,7 @@ function collectSettings() {
   };
 }
 
+let saveWarned = false;
 function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
@@ -624,7 +617,11 @@ function scheduleSave() {
       settings = collectSettings();
       await invoke("save_settings", { settings });
     } catch (e) {
-      /* 设置保存失败不打扰用户 */
+      if (!saveWarned) {
+        saveWarned = true;
+        const msg = String(e).replace(/^Error:\s*/, "").split("\n")[0];
+        toast("设置保存失败（本次修改只在本次运行生效）：" + msg);
+      }
     }
   }, 250);
 }
@@ -773,6 +770,7 @@ async function fetchModels(auto = false) {
     const pick = (re) => res.models.find((m) => re.test(m)) || res.models[0] || "";
     if (!$("#claudeModel").value.trim()) $("#claudeModel").value = pick(/claude/i);
     if (!$("#codexModel").value.trim()) $("#codexModel").value = pick(/gpt|codex|sol/i);
+    if (!$("#geminiModel").value.trim()) $("#geminiModel").value = pick(/gemini/i);
     renderModels({ source: res.source });
     settings = collectSettings();
     await invoke("save_settings", { settings });

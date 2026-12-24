@@ -7,7 +7,7 @@ const esc = (s) =>
 const BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: "写入数据库" };
 const ADV_FIELDS = [
   "providerName", "codexModel", "baseAnthropic", "baseOpenai", "siteBase", "accUser",
-  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku",
+  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku", "geminiModel",
 ];
 const FALLBACK_SETTINGS = {
   provider_name: "Evanone",
@@ -17,7 +17,7 @@ const FALLBACK_SETTINGS = {
   username: "",
   login_mode: "manual",
   claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
-  codex_model: "", opencode_models: [], models: [], disabled_models: [],
+  codex_model: "", gemini_model: "", opencode_models: [], models: [], disabled_models: [],
   opencode_auth: "apiKey", remember_key: false, saved_key: "",
 };
 
@@ -59,6 +59,7 @@ function fillSettings(s) {
   $("#claudeSonnet").value = s.claude_sonnet || "";
   $("#claudeHaiku").value = s.claude_haiku || "";
   $("#codexModel").value = s.codex_model || "";
+  $("#geminiModel").value = s.gemini_model || "";
   $("#rememberKey").checked = !!s.remember_key;
   if (s.remember_key && s.saved_key) $("#key").value = s.saved_key;
 }
@@ -78,6 +79,7 @@ function collectSettings() {
     claude_sonnet: $("#claudeSonnet").value.trim(),
     claude_haiku: $("#claudeHaiku").value.trim(),
     codex_model: $("#codexModel").value.trim(),
+    gemini_model: $("#geminiModel").value.trim(),
     opencode_models: [],
     models: (settings && settings.models) || [],
     disabled_models: Array.from(disabledModels),
@@ -248,6 +250,7 @@ async function fetchModels(auto = false) {
     const pick = (re) => res.models.find((m) => re.test(m)) || res.models[0] || "";
     if (!$("#claudeModel").value.trim()) $("#claudeModel").value = pick(/claude/i);
     if (!$("#codexModel").value.trim()) $("#codexModel").value = pick(/gpt|codex|sol/i);
+    if (!$("#geminiModel").value.trim()) $("#geminiModel").value = pick(/gemini/i);
     renderModels({ source: res.source });
     settings = collectSettings();
     await invoke("save_settings", { settings });

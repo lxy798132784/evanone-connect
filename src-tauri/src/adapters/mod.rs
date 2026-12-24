@@ -1,8 +1,15 @@
 pub mod ccswitch;
 pub mod claude;
 pub mod claude_desktop;
+pub mod codebuddy;
 pub mod codex;
+pub mod gemini_cli;
+pub mod hermes;
+pub mod models_json;
+pub mod openclaw;
 pub mod opencode;
+pub mod pi;
+pub mod workbuddy;
 
 use crate::model::*;
 use std::path::{Path, PathBuf};
@@ -20,6 +27,7 @@ pub struct Ctx {
     pub claude_sonnet: String,
     pub claude_haiku: String,
     pub codex_model: String,
+    pub gemini_model: String,
     /// 生效的模型列表：拉取到的模型去掉被停用的（或旧版兜底字段）
     pub models_enabled: Vec<String>,
     pub opencode_auth: String,
@@ -38,6 +46,7 @@ impl Ctx {
             claude_sonnet: s.claude_sonnet.trim().to_string(),
             claude_haiku: s.claude_haiku.trim().to_string(),
             codex_model: s.codex_model.trim().to_string(),
+            gemini_model: s.gemini_model.trim().to_string(),
             models_enabled: s.enabled_models(),
             opencode_auth: if s.opencode_auth == "authToken" { "authToken".into() } else { "apiKey".into() },
         }
@@ -116,6 +125,12 @@ pub fn build(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
         codex::ID => codex::build(home, ctx),
         opencode::ID => opencode::build(home, ctx),
         ccswitch::ID => ccswitch::build(home, ctx),
+        gemini_cli::ID => gemini_cli::build(home, ctx),
+        workbuddy::ID => workbuddy::build(home, ctx),
+        codebuddy::ID => codebuddy::build(home, ctx),
+        openclaw::ID => openclaw::build(home, ctx),
+        hermes::ID => hermes::build(home, ctx),
+        pi::ID => pi::build(home, ctx),
         other => AdapterOutput::err(other, other, "这个客户端还没有适配器，当前版本暂不支持。"),
     }
 }
@@ -141,83 +156,27 @@ struct Meta {
 }
 
 const CATALOG: &[Meta] = &[
-    Meta {
-        id: claude::ID,
-        name: claude::NAME,
-        desc: claude::DESC,
-        path_hint: "~/.claude/settings.json",
-        supported: true,
-    },
-    Meta {
-        id: claude_desktop::ID,
-        name: claude_desktop::NAME,
-        desc: claude_desktop::DESC,
-        path_hint: "%LOCALAPPDATA%\\Claude-3p\\configLibrary",
-        supported: true,
-    },
-    Meta {
-        id: codex::ID,
-        name: codex::NAME,
-        desc: codex::DESC,
-        path_hint: "~/.codex/config.toml",
-        supported: true,
-    },
-    Meta {
-        id: opencode::ID,
-        name: opencode::NAME,
-        desc: opencode::DESC,
-        path_hint: "~/.config/opencode/opencode.json",
-        supported: true,
-    },
-    Meta {
-        id: ccswitch::ID,
-        name: ccswitch::NAME,
-        desc: ccswitch::DESC,
-        path_hint: "~/.cc-switch/cc-switch.db",
-        supported: true,
-    },
-    Meta {
-        id: "openclaw",
-        name: "OpenClaw",
-        desc: "写入 ~/.openclaw/openclaw.json 的 models.providers",
-        path_hint: "即将支持",
-        supported: false,
-    },
-    Meta {
-        id: "hermes",
-        name: "Hermes",
-        desc: "Hermes Agent 的模型供应商配置",
-        path_hint: "即将支持",
-        supported: false,
-    },
-    Meta {
-        id: "pi",
-        name: "pi",
-        desc: "pi coding agent 的模型配置",
-        path_hint: "即将支持",
-        supported: false,
-    },
-    Meta {
-        id: "workbuddy",
-        name: "WorkBuddy",
-        desc: "WorkBuddy 桌面端的模型供应商设置",
-        path_hint: "即将支持",
-        supported: false,
-    },
-    Meta {
-        id: "codebuddy",
-        name: "CodeBuddy",
-        desc: "CodeBuddy 的模型供应商设置",
-        path_hint: "即将支持",
-        supported: false,
-    },
-    Meta {
-        id: "gemini_cli",
-        name: "Gemini CLI",
-        desc: "~/.gemini/settings.json 的自定义端点",
-        path_hint: "即将支持",
-        supported: false,
-    },
+    Meta { id: claude::ID, name: claude::NAME, desc: claude::DESC, path_hint: "~/.claude/settings.json", supported: true },
+    Meta { id: claude_desktop::ID, name: claude_desktop::NAME, desc: claude_desktop::DESC, path_hint: "%LOCALAPPDATA%\\Claude-3p\\configLibrary", supported: true },
+    Meta { id: codex::ID, name: codex::NAME, desc: codex::DESC, path_hint: "~/.codex/config.toml", supported: true },
+    Meta { id: opencode::ID, name: opencode::NAME, desc: opencode::DESC, path_hint: "~/.config/opencode/opencode.json", supported: true },
+    Meta { id: ccswitch::ID, name: ccswitch::NAME, desc: ccswitch::DESC, path_hint: "~/.cc-switch/cc-switch.db", supported: true },
+    Meta { id: gemini_cli::ID, name: gemini_cli::NAME, desc: gemini_cli::DESC, path_hint: "~/.gemini/.env", supported: true },
+    Meta { id: workbuddy::ID, name: workbuddy::NAME, desc: workbuddy::DESC, path_hint: "~/.workbuddy/models.json", supported: true },
+    Meta { id: codebuddy::ID, name: codebuddy::NAME, desc: codebuddy::DESC, path_hint: "~/.codebuddy/models.json", supported: true },
+    Meta { id: openclaw::ID, name: openclaw::NAME, desc: openclaw::DESC, path_hint: "~/.openclaw/openclaw.json", supported: true },
+    Meta { id: hermes::ID, name: hermes::NAME, desc: hermes::DESC, path_hint: "%LOCALAPPDATA%\\hermes\\config.yaml", supported: true },
+    Meta { id: pi::ID, name: pi::NAME, desc: pi::DESC, path_hint: "~/.pi/agent/models.json", supported: true },
+    // ---- 调研完成、待适配（schema 来自 cc-switch 源码，适配器尚未实现）----
+    Meta { id: "kimi", name: "Kimi Code", desc: "~/.kimi-code/config.toml 的 provider 与 model 条目（TOML，累加式）", path_hint: "待适配", supported: false },
+    Meta { id: "zcode", name: "ZCode", desc: "~/.zcode/v2/provider_config.json 的个人供应商层", path_hint: "待适配", supported: false },
+    Meta { id: "qoder", name: "Qoder", desc: "Qoder CLI 的 settings.json（国际版 ~/.qoder 与国内版 ~/.qoder-cn）", path_hint: "待适配", supported: false },
+    Meta { id: "grok_build", name: "Grok Build", desc: "~/.grok/config.toml 的自定义模型供应商", path_hint: "待适配", supported: false },
+    Meta { id: "dsh", name: "DeepSeek Harness", desc: "~/.dsh 的 profiles 与 credentials（cordis.patch.yml）", path_hint: "待适配", supported: false },
+    Meta { id: "agy", name: "Antigravity", desc: "~/.gemini/config/config.json 的 Enterprise Gateway 配置", path_hint: "待适配", supported: false },
+    Meta { id: "omp", name: "Oh My Pi (omp)", desc: "~/.omp/agent/models.yml 的 providers 条目", path_hint: "待适配", supported: false },
+    Meta { id: "mcode", name: "MCode", desc: "~/.minimax/config.yaml 的供应商配置", path_hint: "待适配", supported: false },
+    Meta { id: "copilot_cli", name: "GitHub Copilot CLI", desc: "~/.copilot/providers.json 的自带模型（BYOK）", path_hint: "待适配", supported: false },
 ];
 
 pub fn display_name(id: &str) -> String {
@@ -278,6 +237,9 @@ struct Env {
 }
 
 impl Env {
+    fn has_start_menu(&self, kw: &str) -> bool {
+        self.start_menu.iter().any(|n| n.contains(kw))
+    }
     fn new(home: &Path) -> Env {
         let local = home.join("AppData/Local");
         let roaming = home.join("AppData/Roaming");
@@ -353,18 +315,46 @@ fn ccswitch_surfaces(e: &Env) -> Vec<SurfaceInfo> {
     vec![s("desktop", "桌面版", desktop)]
 }
 
+fn gemini_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let cli = e.home.join(".gemini").is_dir() || has_binary("gemini") || e.roaming.join("npm/gemini.cmd").is_file();
+    vec![s("cli", "CLI", cli)]
+}
+
+fn workbuddy_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let desktop = e.home.join(".workbuddy").is_dir() || e.has_start_menu("workbuddy");
+    vec![s("desktop", "桌面版", desktop)]
+}
+
+fn codebuddy_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let desktop = e.home.join(".codebuddy").is_dir() || e.has_start_menu("codebuddy");
+    vec![s("desktop", "桌面版", desktop)]
+}
+
+fn openclaw_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    vec![s("cli", "CLI", e.home.join(".openclaw").is_dir() || has_binary("openclaw"))]
+}
+
+/// Hermes 在 Windows 上的目录是 %LOCALAPPDATA%\hermes
+fn hermes_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let cli = e.local.join("hermes").is_dir() || e.home.join(".hermes").is_dir() || has_binary("hermes");
+    vec![s("cli", "CLI", cli)]
+}
+
+fn pi_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    vec![s("cli", "CLI", e.home.join(".pi").is_dir())]
+}
+
 fn planned_surfaces(e: &Env, id: &str) -> Vec<SurfaceInfo> {
     match id {
-        "openclaw" => vec![s("cli", "CLI", e.home.join(".openclaw").is_dir() || has_binary("openclaw"))],
-        "hermes" => vec![s("cli", "CLI", e.home.join(".hermes").is_dir() || has_binary("hermes"))],
-        "pi" => vec![s("cli", "CLI", e.home.join(".pi").is_dir())],
-        "workbuddy" => vec![s(
-            "desktop",
-            "桌面版",
-            e.home.join(".workbuddy").is_dir() || e.start_menu.iter().any(|n| n.contains("workbuddy")),
-        )],
-        "codebuddy" => vec![s("desktop", "桌面版", e.home.join(".codebuddy").is_dir())],
-        "gemini_cli" => vec![s("cli", "CLI", e.home.join(".gemini").is_dir() || has_binary("gemini"))],
+        "kimi" => vec![s("cli", "CLI", e.home.join(".kimi-code").is_dir() || has_binary("kimi"))],
+        "zcode" => vec![s("cli", "CLI", e.home.join(".zcode").is_dir())],
+        "qoder" => vec![s("cli", "CLI", e.home.join(".qoder").is_dir() || e.home.join(".qoder-cn").is_dir())],
+        "grok_build" => vec![s("cli", "CLI", e.home.join(".grok").is_dir())],
+        "dsh" => vec![s("cli", "CLI", e.home.join(".dsh").is_dir())],
+        "agy" => vec![s("cli", "CLI", e.home.join(".gemini/config/config.json").is_file() || e.has_start_menu("antigravity"))],
+        "omp" => vec![s("cli", "CLI", e.home.join(".omp").is_dir())],
+        "mcode" => vec![s("cli", "CLI", e.home.join(".minimax").is_dir())],
+        "copilot_cli" => vec![s("cli", "CLI", e.home.join(".copilot").is_dir() || has_binary("copilot"))],
         _ => vec![],
     }
 }
@@ -380,6 +370,12 @@ pub fn detect_all(home: &Path) -> Vec<TargetInfo> {
                 id if id == codex::ID => codex_surfaces(&env),
                 id if id == opencode::ID => opencode_surfaces(&env),
                 id if id == ccswitch::ID => ccswitch_surfaces(&env),
+                id if id == gemini_cli::ID => gemini_surfaces(&env),
+                id if id == workbuddy::ID => workbuddy_surfaces(&env),
+                id if id == codebuddy::ID => codebuddy_surfaces(&env),
+                id if id == openclaw::ID => openclaw_surfaces(&env),
+                id if id == hermes::ID => hermes_surfaces(&env),
+                id if id == pi::ID => pi_surfaces(&env),
                 other => planned_surfaces(&env, other),
             };
             let installed = surfaces.iter().any(|x| x.installed)
