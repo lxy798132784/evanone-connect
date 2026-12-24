@@ -43,6 +43,7 @@
 - **损坏即跳过**：目标文件不是合法 JSON / TOML / SQLite 时返回错误、不写任何内容。
 - **原子写入 + 事务回滚**：临时文件 + rename；每次导入记录在 `%APPDATA%\com.evanone.connect\transactions\<tx>.json`，备份在 `backups\<tx>\`；回滚恢复原文件、删除本次新建的文件、按 SQL undo 撤销 CC Switch 增改。
 - **Key 只在本机**：不上传、不写日志；账号密码不落盘；Access Token 仅存内存。
+- **数据目录兜底**：优先 `app_data_dir`（`%APPDATA%\com.evanone.connect`），不可写时依次退到 `%LOCALAPPDATA%\com.evanone.connect`、`~/.evanone-connect`、临时目录；设置保存失败会在界面提示一次，不再静默。
 
 ## 目录结构
 
@@ -79,7 +80,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.2.1_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.2.2_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

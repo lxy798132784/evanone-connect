@@ -87,6 +87,7 @@ function collectSettings() {
   };
 }
 
+let saveWarned = false;
 function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
@@ -94,7 +95,11 @@ function scheduleSave() {
       settings = collectSettings();
       await invoke("save_settings", { settings });
     } catch (e) {
-      /* 设置保存失败不打扰用户 */
+      if (!saveWarned) {
+        saveWarned = true;
+        const msg = String(e).replace(/^Error:\s*/, "").split("\n")[0];
+        toast("设置保存失败（本次修改只在本次运行生效）：" + msg);
+      }
     }
   }, 250);
 }

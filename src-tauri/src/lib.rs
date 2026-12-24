@@ -59,7 +59,16 @@ fn app_info(state: tauri::State<AppState>) -> serde_json::Value {
 
 #[tauri::command]
 fn load_settings(state: tauri::State<AppState>) -> Settings {
-    let p = state.data_dir.join("settings.json");
+    load_settings_impl(&state.data_dir)
+}
+
+#[tauri::command]
+fn save_settings(state: tauri::State<AppState>, settings: Settings) -> Result<(), String> {
+    save_settings_impl(&state.data_dir, settings)
+}
+
+fn load_settings_impl(data_dir: &std::path::Path) -> Settings {
+    let p = data_dir.join("settings.json");
     let mut s: Settings = std::fs::read_to_string(&p)
         .ok()
         .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
@@ -76,17 +85,41 @@ fn load_settings(state: tauri::State<AppState>) -> Settings {
     s
 }
 
-#[tauri::command]
-fn save_settings(state: tauri::State<AppState>, mut settings: Settings) -> Result<(), String> {
+fn save_settings_impl(data_dir: &std::path::Path, mut settings: Settings) -> Result<(), String> {
     if !settings.remember_key {
         settings.saved_key.clear();
     }
-    std::fs::create_dir_all(&state.data_dir).map_err(|e| e.to_string())?;
-    let p = state.data_dir.join("settings.json");
+    std::fs::create_dir_all(data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let p = data_dir.join("settings.json");
     fsutil::atomic_write(
         &p,
         &serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?,
     )
+}
+
+/// 选一个真正可写的数据目录：优先 app_data_dir，其次 LocalAppData、用户目录，最后临时目录
+fn resolve_data_dir(primary: PathBuf, home: &std::path::Path) -> PathBuf {
+    let candidates = [
+        primary,
+        home.join("AppData").join("Local").join("com.evanone.connect"),
+        home.join(".evanone-connect"),
+    ];
+    for c in candidates.iter() {
+        if std::fs::create_dir_all(c).is_err() {
+            continue;
+        }
+        let probe = c.join(".write-probe");
+        match std::fs::write(&probe, b"ok") {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&probe);
+                return c.clone();
+            }
+            Err(_) => continue,
+        }
+    }
+    let fallback = std::env::temp_dir().join("evanone-connect");
+    let _ = std::fs::create_dir_all(&fallback);
+    fallback
 }
 
 #[tauri::command]
@@ -380,11 +413,11 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle();
             let home = handle.path().home_dir().unwrap_or_else(|_| PathBuf::from("."));
-            let data_dir = handle
+            let primary = handle
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| home.join(".evanone-connect"));
-            let _ = std::fs::create_dir_all(&data_dir);
+            let data_dir = resolve_data_dir(primary, &home);
             app.manage(AppState { home, data_dir });
             Ok(())
         })

@@ -669,3 +669,63 @@ fn https_smoke_works() {
         Err(e) => panic!("https request failed: {e}"),
     }
 }
+
+
+#[test]
+fn settings_roundtrip_and_fallback_dir() {
+    let home = tmp_home("settings");
+    // 主目录不可用（这里故意给一个已存在的普通文件当目录）→ 应退回 home/AppData/Local/com.evanone.connect
+    let bad_primary = home.join("not-a-dir");
+    std::fs::write(&bad_primary, b"x").unwrap();
+    let data_dir = crate::resolve_data_dir(bad_primary, &home);
+    assert!(data_dir.ends_with("com.evanone.connect"), "fallback dir = {}", data_dir.display());
+    assert_ne!(data_dir, home.join("not-a-dir"));
+
+    let mut s = Settings::default();
+    s.models = vec!["m1".into(), "m2".into()];
+    s.disabled_models = vec!["m2".into(), "ghost".into()];
+    s.username = "lin6820".into();
+    s.login_mode = "account".into();
+    s.remember_key = true;
+    s.saved_key = "sk-keep-0123456789".into();
+    crate::save_settings_impl(&data_dir, s.clone()).unwrap();
+    assert!(data_dir.join("settings.json").is_file());
+
+    let loaded = crate::load_settings_impl(&data_dir);
+    assert_eq!(loaded.username, "lin6820");
+    assert_eq!(loaded.login_mode, "account");
+    assert_eq!(loaded.models, vec!["m1", "m2"]);
+    assert_eq!(loaded.disabled_models, vec!["m2"], "unknown disabled ids are dropped");
+    assert_eq!(loaded.saved_key, "sk-keep-0123456789");
+
+    // 未勾选记住 Key 时不落盘
+    let mut s2 = s.clone();
+    s2.remember_key = false;
+    crate::save_settings_impl(&data_dir, s2).unwrap();
+    let raw = std::fs::read_to_string(data_dir.join("settings.json")).unwrap();
+    assert!(!raw.contains("sk-keep-0123456789"));
+}
+
+/// 用与产品相同的代码路径请求真实站点（错误账号），验证 TLS / 端点 / 错误解析（需联网）：
+/// cargo test real_site -- --ignored --nocapture
+#[test]
+#[ignore]
+fn real_site_login_wrong_creds() {
+    let r = crate::net::site_login("https://evanone.com", "__probe_not_exist__", "wrong-password-123");
+    match r {
+        Err(e) => {
+            println!("site_login err = {e}");
+            assert!(e.contains("登录失败"), "unexpected error: {e}");
+        }
+        Ok(_) => panic!("unexpected login success"),
+    }
+}
+
+#[test]
+#[ignore]
+fn real_fetch_models_invalid_key() {
+    let e = crate::net::fetch_models("https://api.evanone.com/v1", "https://api.evanone.com", "sk-invalid-probe-000000")
+        .unwrap_err();
+    println!("fetch_models err = {e}");
+    assert!(e.contains("没能获取到模型列表") && e.contains("401"), "unexpected error: {e}");
+}
