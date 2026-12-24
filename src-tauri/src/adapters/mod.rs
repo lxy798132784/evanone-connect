@@ -1,5 +1,6 @@
 pub mod ccswitch;
 pub mod claude;
+pub mod claude_desktop;
 pub mod codex;
 pub mod opencode;
 
@@ -19,7 +20,8 @@ pub struct Ctx {
     pub claude_sonnet: String,
     pub claude_haiku: String,
     pub codex_model: String,
-    pub opencode_models: Vec<String>,
+    /// 生效的模型列表：拉取到的模型去掉被停用的（或旧版兜底字段）
+    pub models_enabled: Vec<String>,
     pub opencode_auth: String,
 }
 
@@ -36,7 +38,7 @@ impl Ctx {
             claude_sonnet: s.claude_sonnet.trim().to_string(),
             claude_haiku: s.claude_haiku.trim().to_string(),
             codex_model: s.codex_model.trim().to_string(),
-            opencode_models: s.opencode_models.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect(),
+            models_enabled: s.enabled_models(),
             opencode_auth: if s.opencode_auth == "authToken" { "authToken".into() } else { "apiKey".into() },
         }
     }
@@ -110,6 +112,7 @@ impl AdapterOutput {
 pub fn build(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
     match id {
         claude::ID => claude::build(home, ctx),
+        claude_desktop::ID => claude_desktop::build(home, ctx),
         codex::ID => codex::build(home, ctx),
         opencode::ID => opencode::build(home, ctx),
         ccswitch::ID => ccswitch::build(home, ctx),
@@ -143,6 +146,13 @@ const CATALOG: &[Meta] = &[
         name: claude::NAME,
         desc: claude::DESC,
         path_hint: "~/.claude/settings.json",
+        supported: true,
+    },
+    Meta {
+        id: claude_desktop::ID,
+        name: claude_desktop::NAME,
+        desc: claude_desktop::DESC,
+        path_hint: "%LOCALAPPDATA%\\Claude-3p\\configLibrary",
         supported: true,
     },
     Meta {
@@ -208,13 +218,6 @@ const CATALOG: &[Meta] = &[
         path_hint: "即将支持",
         supported: false,
     },
-    Meta {
-        id: "codexpp",
-        name: "Codex++",
-        desc: "Codex++ 的供应商配置",
-        path_hint: "即将支持",
-        supported: false,
-    },
 ];
 
 pub fn display_name(id: &str) -> String {
@@ -225,26 +228,164 @@ pub fn display_name(id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-fn installed(home: &Path, id: &str) -> bool {
+/* -------------------- 安装探测 -------------------- */
+
+fn dir_names(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            out.push(e.file_name().to_string_lossy().to_lowercase());
+        }
+    }
+    out
+}
+
+fn collect_names(dir: &Path, depth: u32, out: &mut Vec<String>) {
+    if depth == 0 {
+        return;
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            out.push(e.file_name().to_string_lossy().to_lowercase());
+            if e.path().is_dir() {
+                collect_names(&e.path(), depth - 1, out);
+            }
+        }
+    }
+}
+
+/// 开始菜单里已安装应用的快捷方式/文件夹名（小写）
+fn start_menu_names(home: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut roots: Vec<PathBuf> = Vec::new();
+    roots.push(home.join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"));
+    if let Some(pd) = std::env::var_os("ProgramData") {
+        roots.push(PathBuf::from(pd).join("Microsoft/Windows/Start Menu/Programs"));
+    }
+    for r in roots {
+        collect_names(&r, 3, &mut out);
+    }
+    out
+}
+
+struct Env {
+    home: PathBuf,
+    local: PathBuf,
+    roaming: PathBuf,
+    winapps: Vec<String>,
+    packages: Vec<String>,
+    start_menu: Vec<String>,
+}
+
+impl Env {
+    fn new(home: &Path) -> Env {
+        let local = home.join("AppData/Local");
+        let roaming = home.join("AppData/Roaming");
+        Env {
+            winapps: dir_names(&local.join("Microsoft/WindowsApps")),
+            packages: dir_names(&local.join("Packages")),
+            start_menu: start_menu_names(home),
+            local,
+            roaming,
+            home: home.to_path_buf(),
+        }
+    }
+}
+
+fn s(kind: &str, name: &str, installed: bool) -> SurfaceInfo {
+    SurfaceInfo {
+        kind: kind.into(),
+        name: name.into(),
+        installed,
+    }
+}
+
+fn claude_code_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let cli = e.home.join(".claude").is_dir()
+        || has_binary("claude")
+        || e.home.join(".local/bin/claude.exe").is_file()
+        || e.roaming.join("npm/claude.cmd").is_file()
+        || e.start_menu.iter().any(|n| n == "claude code.lnk");
+    vec![s("cli", "CLI", cli)]
+}
+
+fn claude_desktop_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let desktop = e.local.join("Claude-3p").is_dir()
+        || e.local.join("Claude").is_dir()
+        || e.winapps
+            .iter()
+            .any(|n| n.starts_with("anthropicpbc.claude_") || n == "claude-desktop-msstore.exe")
+        || e.packages.iter().any(|n| n.starts_with("claude_"))
+        || e.start_menu.iter().any(|n| n.contains("claude") && !n.contains("code"));
+    vec![s("desktop", "桌面版", desktop)]
+}
+
+fn codex_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let cli = has_binary("codex")
+        || e.home.join(".local/bin/codex.exe").is_file()
+        || e.roaming.join("npm/codex.cmd").is_file();
+    // MSIX 版 Codex 桌面版：WindowsApps 里有 OpenAI.Codex_<hash> 别名目录（排除 PrimaryRuntime）
+    let desktop = e.winapps.iter().any(|n| n.starts_with("openai.codex_"))
+        || e.packages.iter().any(|n| n.starts_with("openai.codex_"))
+        || e.start_menu.iter().any(|n| n == "codex.lnk");
+    // Codex++ 是 Codex 的增强宿主，共用 ~/.codex 配置
+    let plus = e.roaming.join("Codex++").is_dir()
+        || e.local.join("com.bigpizzav3.codexplusplus").is_dir()
+        || e.start_menu.iter().any(|n| n.contains("codex++"));
+    vec![
+        s("cli", "CLI", cli),
+        s("desktop", "桌面版", desktop),
+        s("host", "Codex++", plus),
+    ]
+}
+
+fn opencode_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let cli = e.home.join(".config/opencode").is_dir()
+        || e.home.join(".opencode").is_dir()
+        || has_binary("opencode")
+        || e.roaming.join("npm/opencode.cmd").is_file();
+    vec![s("cli", "CLI", cli)]
+}
+
+fn ccswitch_surfaces(e: &Env) -> Vec<SurfaceInfo> {
+    let desktop = e.home.join(".cc-switch/cc-switch.db").is_file()
+        || e.start_menu.iter().any(|n| n.contains("cc switch"));
+    vec![s("desktop", "桌面版", desktop)]
+}
+
+fn planned_surfaces(e: &Env, id: &str) -> Vec<SurfaceInfo> {
     match id {
-        claude::ID => home.join(".claude").is_dir() || has_binary("claude"),
-        codex::ID => home.join(".codex").is_dir() || has_binary("codex"),
-        opencode::ID => home.join(".config").join("opencode").is_dir() || has_binary("opencode"),
-        ccswitch::ID => home.join(".cc-switch").join("cc-switch.db").is_file(),
-        "openclaw" => home.join(".openclaw").is_dir() || has_binary("openclaw"),
-        "hermes" => home.join(".hermes").is_dir() || has_binary("hermes"),
-        "pi" => home.join(".pi").is_dir(),
-        "workbuddy" => home.join(".workbuddy").is_dir(),
-        "codebuddy" => home.join(".codebuddy").is_dir(),
-        "gemini_cli" => home.join(".gemini").is_dir() || has_binary("gemini"),
-        _ => false,
+        "openclaw" => vec![s("cli", "CLI", e.home.join(".openclaw").is_dir() || has_binary("openclaw"))],
+        "hermes" => vec![s("cli", "CLI", e.home.join(".hermes").is_dir() || has_binary("hermes"))],
+        "pi" => vec![s("cli", "CLI", e.home.join(".pi").is_dir())],
+        "workbuddy" => vec![s(
+            "desktop",
+            "桌面版",
+            e.home.join(".workbuddy").is_dir() || e.start_menu.iter().any(|n| n.contains("workbuddy")),
+        )],
+        "codebuddy" => vec![s("desktop", "桌面版", e.home.join(".codebuddy").is_dir())],
+        "gemini_cli" => vec![s("cli", "CLI", e.home.join(".gemini").is_dir() || has_binary("gemini"))],
+        _ => vec![],
     }
 }
 
 pub fn detect_all(home: &Path) -> Vec<TargetInfo> {
+    let env = Env::new(home);
     CATALOG
         .iter()
         .map(|m| {
+            let surfaces = match m.id {
+                id if id == claude::ID => claude_code_surfaces(&env),
+                id if id == claude_desktop::ID => claude_desktop_surfaces(&env),
+                id if id == codex::ID => codex_surfaces(&env),
+                id if id == opencode::ID => opencode_surfaces(&env),
+                id if id == ccswitch::ID => ccswitch_surfaces(&env),
+                other => planned_surfaces(&env, other),
+            };
+            let installed = surfaces.iter().any(|x| x.installed)
+                || (m.id == codex::ID && env.home.join(".codex").is_dir())
+                || (m.id == claude::ID && env.home.join(".claude").is_dir());
+
             let mut notes = Vec::new();
             if m.id == claude::ID && std::env::var("ANTHROPIC_BASE_URL").map(|v| !v.is_empty()).unwrap_or(false) {
                 notes.push("检测到环境变量 ANTHROPIC_BASE_URL，它会覆盖配置文件".to_string());
@@ -254,9 +395,10 @@ pub fn detect_all(home: &Path) -> Vec<TargetInfo> {
                 name: m.name.into(),
                 description: m.desc.into(),
                 path_hint: m.path_hint.into(),
-                installed: installed(home, m.id),
+                installed,
                 supported: m.supported,
                 notes,
+                surfaces,
             }
         })
         .collect()

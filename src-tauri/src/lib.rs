@@ -1,6 +1,7 @@
 mod adapters;
 mod fsutil;
 mod model;
+mod net;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +40,16 @@ fn detect_targets(state: tauri::State<AppState>) -> Vec<TargetInfo> {
 }
 
 #[tauri::command]
+fn fetch_models(key: String, settings: Settings) -> Result<ModelsResult, String> {
+    net::fetch_models(&settings.base_openai, &settings.base_anthropic, &key)
+}
+
+#[tauri::command]
+fn site_login(site: String, user: String, pass: String) -> Result<SiteLogin, String> {
+    net::site_login(&site, &user, &pass)
+}
+
+#[tauri::command]
 fn app_info(state: tauri::State<AppState>) -> serde_json::Value {
     serde_json::json!({
         "home": state.home.display().to_string(),
@@ -56,9 +67,12 @@ fn load_settings(state: tauri::State<AppState>) -> Settings {
     if !s.remember_key {
         s.saved_key.clear();
     }
-    if s.opencode_models.is_empty() {
-        s.opencode_models = Settings::default().opencode_models;
+    if s.login_mode != "account" {
+        s.login_mode = "manual".into();
     }
+    // 停用列表只保留仍在模型列表里的项
+    let known = s.models.clone();
+    s.disabled_models.retain(|m| known.contains(m));
     s
 }
 
@@ -377,6 +391,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             detect_targets,
             app_info,
+            fetch_models,
+            site_login,
             load_settings,
             save_settings,
             preview_import,

@@ -7,7 +7,7 @@ use toml_edit::{value, DocumentMut, Table};
 
 pub const ID: &str = "codex";
 pub const NAME: &str = "Codex";
-pub const DESC: &str = "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json";
+pub const DESC: &str = "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json（CLI / 桌面版 / Codex++ 共用）";
 pub const HINT: &str = "完全退出并重新打开 Codex 后生效。";
 
 fn toml_escape(s: &str) -> String {

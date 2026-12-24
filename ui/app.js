@@ -6,9 +6,20 @@ const esc = (s) =>
 
 const BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: "写入数据库" };
 const ADV_FIELDS = [
-  "providerName", "codexModel", "baseAnthropic", "baseOpenai",
-  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku", "opencodeModels",
+  "providerName", "codexModel", "baseAnthropic", "baseOpenai", "siteBase", "accUser",
+  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku",
 ];
+const FALLBACK_SETTINGS = {
+  provider_name: "Evanone",
+  base_anthropic: "https://api.evanone.com",
+  base_openai: "https://api.evanone.com/v1",
+  site_base: "https://evanone.com",
+  username: "",
+  login_mode: "manual",
+  claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
+  codex_model: "", opencode_models: [], models: [], disabled_models: [],
+  opencode_auth: "apiKey", remember_key: false, saved_key: "",
+};
 
 let settings = null;
 let targets = [];
@@ -16,6 +27,24 @@ let selected = new Set();
 let busy = false;
 let lastKey = "";
 let saveTimer = null;
+let mode = "manual";
+let disabledModels = new Set();
+let account = { loggedIn: false, token: "", user: null, keys: [], keyIndex: -1 };
+
+/* ---------------- 基础取值 ---------------- */
+
+function enabledModels() {
+  const ms = (settings && settings.models) || [];
+  return ms.filter((m) => !disabledModels.has(m));
+}
+
+function effectiveKey() {
+  if (mode === "account") {
+    const k = account.loggedIn ? account.keys[account.keyIndex] : null;
+    return k ? k.key : "";
+  }
+  return $("#key").value.trim();
+}
 
 /* ---------------- settings ---------------- */
 
@@ -23,30 +52,35 @@ function fillSettings(s) {
   $("#providerName").value = s.provider_name || "";
   $("#baseAnthropic").value = s.base_anthropic || "";
   $("#baseOpenai").value = s.base_openai || "";
+  $("#siteBase").value = s.site_base || "";
+  $("#accUser").value = s.username || "";
   $("#claudeModel").value = s.claude_model || "";
   $("#claudeOpus").value = s.claude_opus || "";
   $("#claudeSonnet").value = s.claude_sonnet || "";
   $("#claudeHaiku").value = s.claude_haiku || "";
   $("#codexModel").value = s.codex_model || "";
-  $("#opencodeModels").value = (s.opencode_models || []).join(", ");
   $("#rememberKey").checked = !!s.remember_key;
   if (s.remember_key && s.saved_key) $("#key").value = s.saved_key;
 }
 
 function collectSettings() {
-  const list = (v) => v.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
   const keyVal = $("#key").value.trim();
   const remember = $("#rememberKey").checked;
   return {
     provider_name: $("#providerName").value.trim() || "Evanone",
     base_anthropic: $("#baseAnthropic").value.trim() || "https://api.evanone.com",
     base_openai: $("#baseOpenai").value.trim() || "https://api.evanone.com/v1",
+    site_base: $("#siteBase").value.trim() || "https://evanone.com",
+    username: $("#accUser").value.trim(),
+    login_mode: mode,
     claude_model: $("#claudeModel").value.trim(),
     claude_opus: $("#claudeOpus").value.trim(),
     claude_sonnet: $("#claudeSonnet").value.trim(),
     claude_haiku: $("#claudeHaiku").value.trim(),
     codex_model: $("#codexModel").value.trim(),
-    opencode_models: list($("#opencodeModels").value),
+    opencode_models: [],
+    models: (settings && settings.models) || [],
+    disabled_models: Array.from(disabledModels),
     opencode_auth: "apiKey",
     remember_key: remember,
     saved_key: remember ? keyVal : "",
@@ -65,7 +99,165 @@ function scheduleSave() {
   }, 250);
 }
 
-/* ---------------- targets ---------------- */
+/* ---------------- 模式切换 ---------------- */
+
+function setMode(m, silent = false) {
+  mode = m;
+  $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  $("#accountPane").hidden = m !== "account";
+  $("#manualPane").hidden = m !== "manual";
+  if (!silent) {
+    updateActionState();
+    scheduleSave();
+  }
+}
+
+/* ---------------- 账号登录 ---------------- */
+
+function renderAccount(notice) {
+  const box = $("#accResult");
+  if (!account.loggedIn) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const u = account.user || {};
+  const keys = account.keys || [];
+  const keysHtml = keys.length
+    ? `<div class="acc-keys">${keys
+        .map(
+          (k, i) =>
+            `<label class="key-opt ${i === account.keyIndex ? "on" : ""} ${k.status !== 1 ? "disabled" : ""}">` +
+            `<input type="radio" name="acckey" value="${i}" ${i === account.keyIndex ? "checked" : ""} ${k.status !== 1 ? "disabled" : ""}/>` +
+            `<span class="k-name">${esc(k.name || "未命名 Key")}</span><span class="k-mask">${esc(k.masked)}</span></label>`
+        )
+        .join("")}</div>`
+    : "";
+  box.innerHTML =
+    `<div class="acc-user"><span class="pill ok">已登录</span><span class="acc-name">${esc(u.display_name || u.username || "")}</span>` +
+    `<span class="acc-meta">余额 $${Number(u.balance || 0).toFixed(2)} · 已用 $${(Number(u.used_quota || 0) / 500000).toFixed(2)} · 分组 ${esc(u.group || "default")}</span></div>` +
+    keysHtml +
+    (notice ? `<div class="acc-hint">${esc(notice)}</div>` : "");
+  box.hidden = false;
+  $$('input[name="acckey"]', box).forEach((r) =>
+    r.addEventListener("change", async () => {
+      account.keyIndex = Number(r.value);
+      renderAccount(null);
+      updateActionState();
+      await fetchModels(true);
+    })
+  );
+}
+
+async function doLogin() {
+  const site = $("#siteBase").value.trim() || "https://evanone.com";
+  const user = $("#accUser").value.trim();
+  const pass = $("#accPass").value;
+  if (!user || !pass) {
+    toast("请输入账号和密码");
+    return;
+  }
+  if (busy) return;
+  const note = $("#accNote");
+  note.classList.remove("err");
+  note.textContent = "正在登录…";
+  $("#loginBtn").disabled = true;
+  try {
+    const res = await invoke("site_login", { site, user, pass });
+    account.loggedIn = true;
+    account.token = res.access_token || "";
+    account.user = res.user || {};
+    account.keys = res.keys || [];
+    account.keyIndex = account.keys.findIndex((k) => k.status === 1);
+    if (account.keyIndex < 0 && account.keys.length) account.keyIndex = 0;
+    note.textContent = "已登录（密码不保存）；可在下方切换该账号的 API Key";
+    renderAccount(res.notice || null);
+    $("#accPass").value = "";
+    scheduleSave();
+    if (account.keyIndex >= 0) await fetchModels(true);
+    else updateActionState();
+  } catch (e) {
+    note.classList.add("err");
+    note.textContent = String(e);
+    toast("登录失败");
+  }
+  $("#loginBtn").disabled = false;
+}
+
+/* ---------------- 模型列表 ---------------- */
+
+function refreshDatalist() {
+  $("#modelOptions").innerHTML = enabledModels()
+    .map((m) => `<option value="${esc(m)}"></option>`)
+    .join("");
+}
+
+function renderModels(info) {
+  const ms = (settings && settings.models) || [];
+  const en = enabledModels();
+  const box = $("#models");
+  if (!ms.length) {
+    box.innerHTML =
+      '<div class="models-empty">还没有模型列表。填入 Key 或登录账号选好 Key 后，点右上角「获取模型列表」（会自动请求 OpenAI / Anthropic 两种接口）；也可以展开「接入地址与模型映射」手动填写模型名。</div>';
+  } else {
+    box.innerHTML = ms
+      .map(
+        (m) =>
+          `<button type="button" class="m-chip ${disabledModels.has(m) ? "off" : "on"}" data-id="${esc(m)}"><span class="dot"></span>${esc(m)}</button>`
+      )
+      .join("");
+    $$(".m-chip", box).forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = b.dataset.id;
+        if (disabledModels.has(id)) disabledModels.delete(id);
+        else disabledModels.add(id);
+        settings.disabled_models = Array.from(disabledModels);
+        renderModels(info);
+        scheduleSave();
+        updateActionState();
+      })
+    );
+  }
+  $("#modelsInfo").textContent = ms.length
+    ? `${info && info.source ? "来源 " + info.source + " · " : ""}共 ${ms.length} 个，已启用 ${en.length} 个；点一下模型即可停用 / 启用`
+    : "填入 Key 后自动获取；点一下模型即可启用 / 停用";
+  refreshDatalist();
+}
+
+async function fetchModels(auto = false) {
+  const key = effectiveKey();
+  if (!key) {
+    if (!auto) toast("请先填入 Key，或登录账号并选择 Key");
+    return;
+  }
+  const btn = $("#fetchModelsBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "获取中…";
+  try {
+    const s = collectSettings();
+    const res = await invoke("fetch_models", { key, settings: s });
+    settings.models = res.models;
+    disabledModels = new Set(Array.from(disabledModels).filter((m) => res.models.includes(m)));
+    settings.disabled_models = Array.from(disabledModels);
+    const pick = (re) => res.models.find((m) => re.test(m)) || res.models[0] || "";
+    if (!$("#claudeModel").value.trim()) $("#claudeModel").value = pick(/claude/i);
+    if (!$("#codexModel").value.trim()) $("#codexModel").value = pick(/gpt|codex|sol/i);
+    renderModels({ source: res.source });
+    settings = collectSettings();
+    await invoke("save_settings", { settings });
+    toast(`已获取 ${res.models.length} 个模型`);
+  } catch (e) {
+    const msg = String(e).replace(/^Error:\s*/, "");
+    toast("获取模型失败：" + msg.split("\n")[0]);
+    renderModels();
+  }
+  btn.disabled = false;
+  btn.textContent = "获取模型列表";
+  updateActionState();
+}
+
+/* ---------------- 目标应用 ---------------- */
 
 function nameOf(id) {
   const t = targets.find((x) => x.id === id);
@@ -79,12 +271,15 @@ function renderTargets() {
     const el = document.createElement("div");
     el.className = "target" + (selected.has(t.id) ? " on" : "") + (busy ? " disabled" : "");
     el.dataset.id = t.id;
+    const surfs = (t.surfaces || [])
+      .map((sf) => `<span class="surf ${sf.installed ? "on" : ""}">${esc(sf.name)}${sf.installed ? " · 已找到" : " · 未找到"}</span>`)
+      .join("");
     el.innerHTML =
       '<div class="t-check"></div>' +
       '<div class="t-main">' +
-      '<div class="t-row"><span class="t-name"></span>' +
-      `<span class="pill ${t.installed ? "ok" : "no"}">${t.installed ? "已检测到" : "未检测到 · 可预配置"}</span></div>` +
-      '<div class="t-desc"></div><div class="t-path"></div></div>';
+      `<div class="t-row"><span class="t-name"></span><span class="pill ${t.installed ? "ok" : "no"}">${t.installed ? "已检测到" : "未检测到 · 可预配置"}</span></div>` +
+      '<div class="t-desc"></div>' +
+      `<div class="t-surfaces">${surfs}<span class="t-path"></span></div></div>`;
     $(".t-name", el).textContent = t.name;
     $(".t-desc", el).textContent = t.description;
     $(".t-path", el).textContent = t.path_hint;
@@ -101,29 +296,34 @@ function renderTargets() {
   const p = $("#planned");
   p.innerHTML =
     "<span>即将支持：</span>" +
-    planned.map((t) => `<span class="chip ${t.installed ? "inst" : ""}">${esc(t.name)}${t.installed ? " · 已安装" : ""}</span>`).join("");
+    planned
+      .map((t) => `<span class="chip ${t.installed ? "inst" : ""}">${esc(t.name)}${t.installed ? " · 已安装" : ""}</span>`)
+      .join("");
 
   const installed = targets.filter((x) => x.supported && x.installed).length;
   $("#detectInfo").textContent = installed
-    ? `已在本机检测到 ${installed} 个客户端`
-    : "本机未检测到已安装的客户端，仍可直接预配置";
+    ? `已在本机找到 ${installed} 个应用（CLI / 桌面版自动识别），已自动勾选`
+    : "本机未检测到已安装的应用，仍可直接预配置";
 
   updateActionState();
 }
 
 function updateActionState() {
   const n = selected.size;
-  const keyOk = $("#key").value.trim().length > 0;
+  const keyOk = effectiveKey().length > 0;
   $("#previewBtn").disabled = busy || n === 0 || !keyOk;
   $("#previewBtn").textContent = busy ? "处理中…" : "预览改动";
-  $("#actionText").textContent = n === 0
-    ? "还没有选择客户端"
-    : `已选 ${n} 个客户端：${Array.from(selected).map(nameOf).join("、")}`;
+  const names = Array.from(selected).map(nameOf).join("、");
+  $("#actionText").textContent =
+    n === 0
+      ? "还没有选择应用"
+      : `已选 ${n} 个应用：${names}${keyOk ? "" : "（还缺 API Key）"}`;
 }
 
 function setBusy(v) {
   busy = v;
   renderTargets();
+  $$("#modeSwitch button").forEach((b) => (b.disabled = v));
   updateActionState();
 }
 
@@ -158,7 +358,7 @@ function toast(msg) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 3200);
+  toastTimer = setTimeout(() => (t.hidden = true), 3600);
 }
 
 /* ---------------- preview / apply ---------------- */
@@ -211,7 +411,7 @@ function showPreview(plans) {
     buttons: [
       { label: "取消", cls: "btn", onClick: closeModal },
       {
-        label: okPlans.length ? `确认写入（${okPlans.length} 个客户端）` : "没有可写入的内容",
+        label: okPlans.length ? `确认写入（${okPlans.length} 个应用）` : "没有可写入的内容",
         cls: "primary small",
         disabled: okPlans.length === 0,
         onClick: doApply,
@@ -238,7 +438,7 @@ function showResult(res, title = "导入结果") {
 }
 
 async function onPreview() {
-  const key = $("#key").value.trim();
+  const key = effectiveKey();
   if (!key || selected.size === 0 || busy) return;
   setBusy(true);
   try {
@@ -328,15 +528,18 @@ async function init() {
   } catch (e) {
     settings = null;
   }
-  if (settings) fillSettings(settings);
+  if (!settings) settings = { ...FALLBACK_SETTINGS };
+  disabledModels = new Set(settings.disabled_models || []);
+  fillSettings(settings);
+  setMode(settings.login_mode === "account" ? "account" : "manual", true);
+  renderModels();
 
   try {
     targets = await invoke("detect_targets");
   } catch (e) {
     targets = [];
-    toast("检测客户端失败：" + e);
+    toast("检测应用失败：" + e);
   }
-
   selected = new Set(targets.filter((t) => t.supported && t.installed).map((t) => t.id));
   renderTargets();
 
@@ -345,12 +548,23 @@ async function init() {
     const chip = $("#homeChip");
     if (info && info.home) {
       chip.textContent = "主目录 " + info.home;
-      chip.title = "配置文件所在主目录：" + info.home + "\n备份与设置：" + info.data_dir;
+      chip.title = "配置主目录：" + info.home + "\n备份与设置：" + info.data_dir;
     }
   } catch (e) {
-    /* 仅用于展示，失败可忽略 */
+    /* 仅展示用途 */
   }
 
+  $$("#modeSwitch button").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (busy) return;
+      setMode(b.dataset.mode);
+    })
+  );
+  $("#loginBtn").addEventListener("click", doLogin);
+  $("#accPass").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doLogin();
+  });
+  $("#fetchModelsBtn").addEventListener("click", () => fetchModels(false));
   $("#key").addEventListener("input", () => {
     updateActionState();
     scheduleSave();

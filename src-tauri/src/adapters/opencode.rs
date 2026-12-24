@@ -87,9 +87,9 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
     let major = detect_major();
     let v2 = major == 0 || major >= 2;
 
-    let models: Vec<String> = ctx.opencode_models.clone();
+    let models: Vec<String> = ctx.models_enabled.clone();
     if models.is_empty() {
-        warnings.push("没有填写 OpenCode 模型列表：供应商会写入，但 OpenCode 里暂时看不到可选模型。".into());
+        warnings.push("当前没有可用的模型（还没获取模型列表，或全部被停用）：供应商会写入，但 OpenCode 里暂时看不到可选模型。".into());
     }
 
     let base = ctx.opencode_base();

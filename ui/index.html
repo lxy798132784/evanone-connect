@@ -13,48 +13,78 @@
         <img class="logo" src="assets/symbol.svg" alt="Evanone" />
         <div class="brand-text">
           <div class="brand-name">Evanone <em>Connect</em></div>
-          <div class="brand-sub">把 evanone 的 API Key 一键接入本地的 AI 编程工具</div>
+          <div class="brand-sub">把 evanone 的 Key 一键接入本地的 AI 编程工具 · 支持 CLI 与桌面版</div>
         </div>
       </div>
-      <div class="home-chip" id="homeChip" title="配置文件所在的主目录"></div>
+      <div class="home-chip" id="homeChip" title="配置主目录"></div>
     </header>
 
     <section class="card">
       <div class="sec-head">
         <span class="sec-no">01</span>
-        <h2>填入 API Key</h2>
-        <span class="sec-hint">只写入本机配置文件，不会上传</span>
-      </div>
-      <div class="key-row">
-        <div class="key-field">
-          <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-          <button id="toggleKey" class="mini" type="button">显示</button>
+        <h2>连接 evanone</h2>
+        <div class="mode-switch" id="modeSwitch">
+          <button data-mode="account" type="button">账号登录本站</button>
+          <button data-mode="manual" type="button">手动粘贴 Key</button>
         </div>
-        <label class="checkbox-inline">
-          <input id="rememberKey" type="checkbox" />
-          <span>记住 Key（明文存在本机）</span>
-        </label>
       </div>
+
+      <div id="accountPane" hidden>
+        <div class="acc-grid">
+          <label class="wide">站点地址<input id="siteBase" type="text" spellcheck="false" placeholder="https://evanone.com" /></label>
+          <label>账号<input id="accUser" type="text" spellcheck="false" autocomplete="username" placeholder="邮箱或用户名" /></label>
+          <label>密码<input id="accPass" type="password" autocomplete="current-password" placeholder="密码" /></label>
+        </div>
+        <div class="acc-row">
+          <button id="loginBtn" class="btn grad" type="button">登录本站</button>
+          <span class="acc-note" id="accNote">登录后自动读取账号下的 API Key 与余额，密码不会保存</span>
+        </div>
+        <div class="acc-result" id="accResult" hidden></div>
+      </div>
+
+      <div id="manualPane">
+        <div class="key-row">
+          <div class="key-field">
+            <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+            <button id="toggleKey" class="mini" type="button">显示</button>
+          </div>
+          <label class="checkbox-inline">
+            <input id="rememberKey" type="checkbox" />
+            <span>记住 Key（明文存在本机）</span>
+          </label>
+        </div>
+      </div>
+
       <details class="adv" id="adv">
-        <summary>接入地址与模型 <span class="adv-sub">默认已填好，可修改</span></summary>
+        <summary>接入地址与模型映射 <span class="adv-sub">默认已填好，可修改</span></summary>
         <div class="adv-grid">
           <label>供应商显示名<input id="providerName" type="text" spellcheck="false" /></label>
-          <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则不改" spellcheck="false" /></label>
-          <label class="wide">Anthropic 接口地址（Claude Code / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
+          <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则不改" spellcheck="false" list="modelOptions" /></label>
+          <label class="wide">Anthropic 接口地址（Claude Code / Claude 桌面版 / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
           <label class="wide">OpenAI 接口地址（Codex）<input id="baseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
-          <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" /></label>
-          <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" /></label>
-          <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" /></label>
-          <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" /></label>
-          <label class="wide">OpenCode 模型列表（英文逗号分隔）<input id="opencodeModels" type="text" placeholder="claude-sonnet-4-6, claude-opus-4-6" spellcheck="false" /></label>
+          <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" list="modelOptions" /></label>
         </div>
       </details>
+      <datalist id="modelOptions"></datalist>
     </section>
 
     <section class="card">
       <div class="sec-head">
         <span class="sec-no">02</span>
-        <h2>选择要接入的客户端</h2>
+        <h2>模型列表</h2>
+        <span class="sec-hint" id="modelsInfo">填入 Key 后自动获取；点一下模型即可启用 / 停用</span>
+        <button id="fetchModelsBtn" class="btn small" type="button">获取模型列表</button>
+      </div>
+      <div class="models" id="models"></div>
+    </section>
+
+    <section class="card">
+      <div class="sec-head">
+        <span class="sec-no">03</span>
+        <h2>选择要接入的应用</h2>
         <span class="sec-hint" id="detectInfo"></span>
       </div>
       <div class="targets" id="targets"></div>
@@ -62,7 +92,7 @@
     </section>
 
     <section class="actions">
-      <div class="actions-text" id="actionText">还没有选择客户端</div>
+      <div class="actions-text" id="actionText">还没有选择应用</div>
       <button id="previewBtn" class="primary" type="button" disabled>预览改动</button>
     </section>
 

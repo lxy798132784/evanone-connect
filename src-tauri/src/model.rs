@@ -9,6 +9,12 @@ pub struct Settings {
     pub base_anthropic: String,
     /// OpenAI 协议出口，例如 https://api.evanone.com/v1
     pub base_openai: String,
+    /// 本站控制台地址（账号登录用），例如 https://evanone.com
+    pub site_base: String,
+    /// 上次登录的用户名（仅用户名，不存密码）
+    pub username: String,
+    /// manual | account
+    pub login_mode: String,
     /// Claude Code: ANTHROPIC_MODEL（留空则不改）
     pub claude_model: String,
     pub claude_opus: String,
@@ -16,8 +22,12 @@ pub struct Settings {
     pub claude_haiku: String,
     /// Codex: model（留空则不改）
     pub codex_model: String,
-    /// OpenCode 可选模型 id 列表
+    /// 旧版字段：未拉取过模型列表时的 OpenCode 模型兜底
     pub opencode_models: Vec<String>,
+    /// 最近一次从接口拉取到的模型列表
+    pub models: Vec<String>,
+    /// 在模型列表里被停用的模型
+    pub disabled_models: Vec<String>,
     /// OpenCode 鉴权字段：apiKey | authToken
     pub opencode_auth: String,
     pub remember_key: bool,
@@ -30,17 +40,49 @@ impl Default for Settings {
             provider_name: "Evanone".into(),
             base_anthropic: "https://api.evanone.com".into(),
             base_openai: "https://api.evanone.com/v1".into(),
+            site_base: "https://evanone.com".into(),
+            username: String::new(),
+            login_mode: "manual".into(),
             claude_model: String::new(),
             claude_opus: String::new(),
             claude_sonnet: String::new(),
             claude_haiku: String::new(),
             codex_model: String::new(),
-            opencode_models: vec!["claude-sonnet-4-6".into()],
+            opencode_models: Vec::new(),
+            models: Vec::new(),
+            disabled_models: Vec::new(),
             opencode_auth: "apiKey".into(),
             remember_key: false,
             saved_key: String::new(),
         }
     }
+}
+
+impl Settings {
+    /// 生效的模型列表：优先用拉取到的列表去掉停用项，否则退回 Legacy 字段
+    pub fn enabled_models(&self) -> Vec<String> {
+        if self.models.is_empty() {
+            self.opencode_models
+                .iter()
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty())
+                .collect()
+        } else {
+            self.models
+                .iter()
+                .filter(|m| !self.disabled_models.contains(m))
+                .cloned()
+                .collect()
+        }
+    }
+}
+
+/// 某个客户端在本机的安装形态：CLI / 桌面版 / 插件宿主
+#[derive(Clone, Debug, Serialize)]
+pub struct SurfaceInfo {
+    pub kind: String,
+    pub name: String,
+    pub installed: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -52,6 +94,7 @@ pub struct TargetInfo {
     pub installed: bool,
     pub supported: bool,
     pub notes: Vec<String>,
+    pub surfaces: Vec<SurfaceInfo>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -134,4 +177,47 @@ pub struct TxManifest {
     pub entries: Vec<TxEntry>,
     pub results: Vec<TxTarget>,
     pub rolled_back: bool,
+}
+
+/* -------------------- 网络接口返回结构 -------------------- */
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SiteUser {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    /// New API 配额点数（500000 = $1）
+    pub quota: f64,
+    pub used_quota: f64,
+    /// 折算后的可用余额（美元，按 500000 点 = $1 估算）
+    pub balance: f64,
+    pub group: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SiteKey {
+    pub id: i64,
+    pub name: String,
+    /// 完整 Key（仅在本机前端内存中使用，不落盘）
+    pub key: String,
+    pub masked: String,
+    pub status: i64,
+    pub unlimited_quota: bool,
+    pub remain_quota: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SiteLogin {
+    pub ok: bool,
+    pub user: SiteUser,
+    pub keys: Vec<SiteKey>,
+    pub access_token: String,
+    pub notice: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ModelsResult {
+    pub models: Vec<String>,
+    pub source: String,
+    pub tried: Vec<String>,
 }

@@ -1,4 +1,4 @@
-use crate::adapters::{self, ccswitch, claude, codex, opencode, Ctx, WriteJob, SLUG};
+use crate::adapters::{self, ccswitch, claude, claude_desktop, codex, opencode, Ctx, WriteJob, SLUG};
 use crate::fsutil::{mask, strip_jsonc};
 use crate::model::Settings;
 use rusqlite::Connection;
@@ -404,4 +404,254 @@ fn validation_rejects_bad_input() {
     assert!(c2.validation_error().is_some());
     let c3 = Ctx::from("sk-1234567890", &Settings::default());
     assert!(c3.validation_error().is_none());
+}
+
+
+/* -------------------- 网络接口（本地 Mock 服务器） -------------------- */
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+struct MockServer {
+    base: String,
+    _h: std::thread::JoinHandle<()>,
+}
+
+fn mock_server<F>(n: usize, handler: F) -> MockServer
+where
+    F: Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let h = std::thread::spawn(move || {
+        for _ in 0..n {
+            let Ok((mut stream, _)) = listener.accept() else { break };
+            let mut buf: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let mut header_end = None;
+            loop {
+                let k = stream.read(&mut tmp).unwrap_or(0);
+                if k == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..k]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    header_end = Some(pos);
+                    break;
+                }
+            }
+            let Some(he) = header_end else { continue };
+            let head = String::from_utf8_lossy(&buf[..he]).to_string();
+            let mut lines = head.split("\r\n");
+            let req_line = lines.next().unwrap_or("");
+            let mut parts = req_line.split_whitespace();
+            let method = parts.next().unwrap_or("").to_string();
+            let path = parts.next().unwrap_or("").to_string();
+            let mut content_len = 0usize;
+            for l in lines {
+                if let Some((k, v)) = l.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            while buf.len() < he + 4 + content_len {
+                let k = stream.read(&mut tmp).unwrap_or(0);
+                if k == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..k]);
+            }
+            let end = (he + 4 + content_len).min(buf.len());
+            let body = String::from_utf8_lossy(&buf[he + 4..end]).to_string();
+            let (status, resp_body) = handler(&method, &path, &body);
+            let resp = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                resp_body.as_bytes().len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    MockServer {
+        base: format!("http://127.0.0.1:{port}"),
+        _h: h,
+    }
+}
+
+#[test]
+fn fetch_models_openai_style() {
+    let srv = mock_server(1, |_m, path, _b| {
+        assert!(path.ends_with("/v1/models"), "unexpected path {path}");
+        (
+            200,
+            r#"{"object":"list","data":[{"id":"claude-sonnet-4-6"},{"id":"gpt-5.4-codex"},{"id":"claude-opus-4-6"}]}"#.into(),
+        )
+    });
+    let r = crate::net::fetch_models(&format!("{}/v1", srv.base), &srv.base, "sk-test-1234567890").unwrap();
+    assert_eq!(r.models, vec!["claude-opus-4-6", "claude-sonnet-4-6", "gpt-5.4-codex"]);
+    assert!(r.source.ends_with("/v1/models"));
+}
+
+#[test]
+fn fetch_models_falls_back_to_anthropic() {
+    let srv = mock_server(2, |_m, path, _b| {
+        if path == "/models" {
+            (404, r#"{"error":"not found"}"#.into())
+        } else if path == "/v1/models" {
+            (200, r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Sonnet"}]}"#.into())
+        } else {
+            (404, "{}".into())
+        }
+    });
+    let r = crate::net::fetch_models(&srv.base, &srv.base, "sk-test-1234567890").unwrap();
+    assert_eq!(r.models, vec!["claude-sonnet-4-6"]);
+    assert!(r.source.ends_with("/v1/models"));
+    assert!(!r.tried.is_empty());
+}
+
+#[test]
+fn fetch_models_reports_errors_when_both_fail() {
+    let srv = mock_server(2, |_m, _p, _b| (401, r#"{"error":"invalid key"}"#.into()));
+    let e = crate::net::fetch_models(&srv.base, &srv.base, "sk-test-1234567890").unwrap_err();
+    assert!(e.contains("没能获取到模型列表"));
+    assert!(e.contains("401"));
+}
+
+#[test]
+fn site_login_and_keys() {
+    let srv = mock_server(2, |m, path, _body| match (m, path) {
+        ("POST", "/api/user/login") => (
+            200,
+            r#"{"success":true,"message":"","data":{"id":7,"username":"alice","display_name":"Alice","quota":2500000,"used_quota":500000,"group":"default","access_token":"tok123"}}"#.into(),
+        ),
+        ("GET", p) if p.starts_with("/api/token/") => (
+            200,
+            r#"{"success":true,"data":{"items":[{"id":3,"name":"默认","key":"abc123def456","status":1,"unlimited_quota":true,"remain_quota":0}]}}"#.into(),
+        ),
+        _ => (404, "{}".into()),
+    });
+    let r = crate::net::site_login(&srv.base, "alice", "pw").unwrap();
+    assert!(r.ok);
+    assert_eq!(r.user.id, 7);
+    assert_eq!(r.user.username, "alice");
+    assert!((r.user.balance - 5.0).abs() < 1e-9);
+    assert_eq!(r.keys.len(), 1);
+    assert_eq!(r.keys[0].key, "sk-abc123def456");
+    assert_eq!(r.keys[0].masked, "sk-a••••f456");
+    assert_eq!(r.access_token, "tok123");
+    assert!(r.notice.is_none());
+}
+
+#[test]
+fn site_login_rejects_wrong_password() {
+    let srv = mock_server(1, |_m, _p, _b| (200, r#"{"success":false,"message":"用户名或密码错误"}"#.into()));
+    let e = crate::net::site_login(&srv.base, "alice", "bad").unwrap_err();
+    assert!(e.contains("用户名或密码错误"));
+}
+
+/* -------------------- Claude 桌面版（3p 第三方推理） -------------------- */
+
+#[test]
+fn claude_desktop_3p_config_flow() {
+    let home = tmp_home("cld");
+    let root = home.join("AppData").join("Local").join("Claude-3p");
+    let lib = root.join("configLibrary");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        root.join("claude_desktop_config.json"),
+        r#"{"deploymentMode":"1p","preferences":{"userThemeMode":"system"}}"#,
+    )
+    .unwrap();
+    std::fs::write(lib.join("existing-cc.json"), r#"{"inferenceProvider":"gateway"}"#).unwrap();
+    std::fs::write(
+        lib.join("_meta.json"),
+        r#"{"appliedId":"existing-cc","entries":[{"id":"existing-cc","name":"CC Switch"}]}"#,
+    )
+    .unwrap();
+
+    let mut c = ctx();
+    c.models_enabled = vec!["claude-sonnet-4-6".into(), "claude-opus-4-6".into()];
+    let out = claude_desktop::build(&home, &c);
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    assert_eq!(out.writes.len(), 3);
+
+    let mut wrote = std::collections::HashMap::new();
+    for w in &out.writes {
+        if let WriteJob::File { path, content } = w {
+            wrote.insert(path.clone(), content.clone());
+        }
+    }
+    let meta_path = lib.join("_meta.json");
+    let meta: serde_json::Value = serde_json::from_str(&wrote[&meta_path]).unwrap();
+    let applied = meta["appliedId"].as_str().unwrap().to_string();
+    assert_ne!(applied, "existing-cc");
+    assert_eq!(meta["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(meta["entries"][0]["name"], "CC Switch");
+
+    let prov_path = lib.join(format!("{applied}.json"));
+    let prov: serde_json::Value = serde_json::from_str(&wrote[&prov_path]).unwrap();
+    assert_eq!(prov["inferenceProvider"], "gateway");
+    assert_eq!(prov["inferenceGatewayBaseUrl"], "https://api.evanone.com");
+    assert_eq!(prov["inferenceGatewayApiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(prov["inferenceGatewayAuthScheme"], "bearer");
+    assert_eq!(prov["disableDeploymentModeChooser"], true);
+    let models: Vec<&str> = prov["inferenceModels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(models, vec!["claude-sonnet-4-6", "claude-opus-4-6"]);
+
+    let cfg: serde_json::Value =
+        serde_json::from_str(&wrote[&root.join("claude_desktop_config.json")]).unwrap();
+    assert_eq!(cfg["deploymentMode"], "3p");
+    assert_eq!(cfg["preferences"]["userThemeMode"], "system");
+
+    // 落盘后重跑：幂等、复用同一个条目
+    for (p, c) in &wrote {
+        std::fs::write(p, c).unwrap();
+    }
+    let out2 = claude_desktop::build(&home, &c);
+    assert!(out2.writes.is_empty(), "second run should be a no-op");
+    let meta2: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
+    assert_eq!(meta2["entries"].as_array().unwrap().len(), 2, "must reuse entry, not append");
+}
+
+#[test]
+fn claude_desktop_missing_dir_is_graceful() {
+    let home = tmp_home("cld2");
+    let out = claude_desktop::build(&home, &ctx());
+    assert!(!out.plan.ok);
+    assert!(out.plan.error.unwrap().contains("Claude-3p"));
+}
+
+#[test]
+fn enabled_models_filters_disabled() {
+    let mut s = Settings::default();
+    s.models = vec!["a".into(), "b".into(), "c".into()];
+    s.disabled_models = vec!["b".into()];
+    assert_eq!(s.enabled_models(), vec!["a", "c"]);
+    s.models.clear();
+    s.opencode_models = vec!["x".into()];
+    assert_eq!(s.enabled_models(), vec!["x"]);
+}
+
+/// 用真实主目录打印一次探测结果（仅本机核对用）：cargo test detect_real_home -- --ignored --nocapture
+#[test]
+#[ignore]
+fn detect_real_home_snapshot() {
+    let home = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+    for t in adapters::detect_all(&home) {
+        let surfs: Vec<String> = t
+            .surfaces
+            .iter()
+            .map(|s| format!("{}={}", s.name, s.installed))
+            .collect();
+        println!(
+            "{:<16} supported={:<5} installed={:<5} surfaces=[{}]",
+            t.id, t.supported, t.installed, surfs.join(", ")
+        );
+    }
 }

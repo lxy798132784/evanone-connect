@@ -6,7 +6,7 @@ use std::path::Path;
 
 pub const ID: &str = "claude_code";
 pub const NAME: &str = "Claude Code";
-pub const DESC: &str = "写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN）";
+pub const DESC: &str = "写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN），Claude Code CLI 使用";
 pub const HINT: &str = "重新打开 Claude Code（或新开一个终端）后生效。";
 
 /// Claude Code 与 CC Switch 共用的 env 映射（顺序固定，值来自当前设置）

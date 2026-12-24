@@ -1,76 +1,96 @@
 # Evanone Connect
 
 把 evanone 的 API Key 一键接入本机 AI 编程工具的 Windows 桌面应用（Tauri 2 + Rust + 原生前端）。
-用户在应用里粘贴一次 Key，勾选要接入的客户端，确认后自动写入各客户端自己的配置文件；写入前自动备份，可一键回滚。
+支持**登录 evanone 本站账号**自动取 Key，也支持**手动粘贴第三方 Key**；自动识别 **CLI 与桌面版** 并写入各自配置文件；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
 
-## 当前支持的客户端
+> 仓库：http://127.0.0.1:3000/lxy798132784/evanone-connect
 
-| 客户端 | 写入位置 | 写入内容 |
-|---|---|---|
-| Claude Code | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL`、`env.ANTHROPIC_AUTH_TOKEN`，可选 `ANTHROPIC_MODEL` / `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`；会移除冲突的 `ANTHROPIC_API_KEY` |
-| Codex | `~/.codex/config.toml` + `~/.codex/auth.json` | 顶层 `model_provider = "evanone"`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`），`auth.json` 的 `OPENAI_API_KEY` |
-| OpenCode | `~/.config/opencode/opencode.json`（或已有 `.jsonc`） | v2：`providers.evanone`（`@opencode/ai/providers/anthropic-compatible`、`settings.baseURL`、`settings.apiKey`、`models`）+ 顶层 `model`；检测到 v1 时改用 `provider` + `npm` 结构 |
-| CC Switch | `~/.cc-switch/cc-switch.db`（SQLite） | `providers` 表新增/更新 `evanone-claude`、`evanone-codex` 两行（`is_current` 保持 0，不抢当前供应商），在 CC Switch 里点启用即可 |
+## 能力一览
 
-规划中（界面已列出，暂不可勾选）：OpenClaw、Hermes、pi、WorkBuddy、CodeBuddy、Gemini CLI、Codex++。
+### 1. 连接方式
+- **账号登录本站**：填站点地址（默认 `https://evanone.com`）、账号、密码 → 调 New API / One API 体系的 `POST /api/user/login`，再读 `GET /api/user/self` 与 `GET /api/token/`，展示用户名、余额、账号下的 API Key 列表（打码展示 `sk-e••••9f2c`），选中即用。密码不保存，Access Token 只在内存中。
+- **手动粘贴 Key**：第三方 Key + 自定义 Anthropic / OpenAI 接口地址，和 v0.1 一样可用；勾选「记住 Key」才会明文落盘。
+- 登录成功后自动拉取一次模型列表；站点接口异常时会给出明确提示并建议改用手动模式。
 
-## 安全与不破坏原配置的设计
+### 2. 模型列表（自动获取 + 勾选启用）
+- 点「获取模型列表」：先请求 `GET {OpenAI 地址}/models`（Bearer），失败再回退 `GET {Anthropic 地址}/v1/models`（同时带 `x-api-key` 与 Bearer）。
+- 模型以胶囊展示，点一下停用（划掉）/再点启用；停用集合保存在本机设置里。
+- 启用结果会被各适配器消费：
+  - **OpenCode**：`providers.evanone.models` 只写入启用的模型，并设 `model = evanone/<首个启用模型>`；
+  - **Claude 桌面版**：`inferenceModels` 只写入启用的模型；
+  - **Claude Code**：高级设置里的模型映射输入框带下拉候选（来自启用模型），可一键填入；
+  - **Codex**：`model` 可选启用模型（拉取后默认补 `gpt/codex/sol` 类模型，可改）；
+  - **CC Switch**：Claude / Codex 两行供应商的模型配置跟随当前选择。
 
-- **先预览再写入**：`preview_import` 只计算变更，弹窗里按「字段 / 原值 / 新值」展示，Key 一律打码（如 `sk-e••••9f2c`），确认后才落盘。
-- **合并而非覆盖**：Claude Code 只改 `env` 里相关键，`permissions` / `hooks` / MCP 保留；Codex 用 `toml_edit` 就地改，注释、MCP、项目信任列表等原样保留；OpenCode 只替换 `providers.evanone`。
-- **损坏即跳过**：目标文件不是合法 JSON/TOML 时返回错误、不写任何内容。
-- **原子写入**：同目录临时文件 + rename。
-- **事务与回滚**：每次导入生成一个事务（`%APPDATA%\com.evanone.connect\transactions\<tx>.json`），原文件备份在同级 `backups\<tx>\`；回滚时恢复文件、删除本次新建的文件、按 SQL undo 撤销 CC Switch 的增改（新建的行删除、改过的行恢复旧值）。
-- **CC Switch 结构校验**：写库前校验 `providers` 表字段是否齐全，缺字段直接报错跳过，避免版本升级后写坏数据；写入前用 `VACUUM INTO` 做一份数据库快照。
-- **Key 只在本机**：不上传、不写日志；设置里「记住 Key」默认关闭，开启后明文存在本机 `settings.json`，不勾选则只保存在内存。
+### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
+
+| 应用 | 形态 | 写入位置 | 写入内容 |
+|---|---|---|---|
+| Claude Code | CLI | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL`、`env.ANTHROPIC_AUTH_TOKEN`，可选 `ANTHROPIC_MODEL` 等映射；移除冲突的 `ANTHROPIC_API_KEY`；保留 `permissions` / `hooks` / MCP |
+| Claude 桌面版 | 桌面版（3p 第三方推理） | `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json`、`configLibrary\<id>.json`、`configLibrary\_meta.json` | 确保 `deploymentMode = "3p"`；新增/更新名为 `Evanone` 的 gateway 配置（`inferenceGatewayBaseUrl` / `inferenceGatewayApiKey` / `inferenceModels` = 启用模型）；`_meta.json` 登记条目并把 `appliedId` 指向它，原有条目（如 CC Switch）保留 |
+| Codex | CLI / 桌面版 / Codex++（三者共用） | `~/.codex/config.toml` + `~/.codex/auth.json` | 顶层 `model_provider = "evanone"`、`model`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`）；`auth.json` 的 `OPENAI_API_KEY`；`toml_edit` 就地改，注释与 MCP 保留 |
+| OpenCode | CLI | `~/.config/opencode/opencode.json`（或已有 `.jsonc`） | v2：`providers.evanone`（`@opencode/ai/providers/anthropic-compatible`、`settings.baseURL`、`settings.apiKey`、`models` = 启用模型）+ 顶层 `model`；检测到 v1 改用 `provider` + `npm` |
+| CC Switch | 桌面版 | `~/.cc-switch/cc-switch.db`（SQLite） | 新增/更新 `evanone-claude`、`evanone-codex` 两行（`is_current` 保持 0，不抢当前供应商），表结构校验 + `VACUUM INTO` 快照 + SQL undo |
+
+**安装探测方式**（全部自动，界面直接显示每个形态是否找到）：`~/.claude`、`~/.codex`、`~/.config/opencode`、`~/.cc-switch/cc-switch.db` 等配置目录；`PATH` 与 `%APPDATA%\npm`、`~/.local/bin` 里的 `claude/codex/opencode/gemini`；`%LOCALAPPDATA%\Microsoft\WindowsApps` 与 `%LOCALAPPDATA%\Packages` 里的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*` 等）；开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等）。已检测到的应用默认勾选。
+
+规划中（界面已列出、暂不可勾选）：OpenClaw、Hermes、pi、WorkBuddy、CodeBuddy、Gemini CLI。
+
+## 安全与不破坏原配置
+
+- **先预览再写入**：`preview_import` 按「字段 / 原值 / 新值」展示，Key 一律打码，确认后才落盘。
+- **合并而非覆盖**：只改自己负责的键；Claude 桌面版只增改自己的 `configLibrary` 条目与 `appliedId`，不动别的条目。
+- **损坏即跳过**：目标文件不是合法 JSON / TOML / SQLite 时返回错误、不写任何内容。
+- **原子写入 + 事务回滚**：临时文件 + rename；每次导入记录在 `%APPDATA%\com.evanone.connect\transactions\<tx>.json`，备份在 `backups\<tx>\`；回滚恢复原文件、删除本次新建的文件、按 SQL undo 撤销 CC Switch 增改。
+- **Key 只在本机**：不上传、不写日志；账号密码不落盘；Access Token 仅存内存。
 
 ## 目录结构
 
 ```
 evanone-connect/
-├─ ui/                     前端（原生 HTML/CSS/JS，经 withGlobalTauri 调用后端）
+├─ ui/                     前端（原生 HTML/CSS/JS，withGlobalTauri 调后端）
 │  ├─ index.html  style.css  app.js
-│  ├─ assets/symbol.svg    品牌符号
-│  └─ fonts/SpaceGrotesk.ttf
+│  ├─ assets/symbol.svg  fonts/SpaceGrotesk.ttf
 ├─ src-tauri/
 │  ├─ tauri.conf.json      窗口与打包配置（NSIS + WebView2 引导器）
 │  ├─ src/
 │  │  ├─ lib.rs            Tauri 命令、导入事务、回滚、历史
-│  │  ├─ model.rs          前后端数据结构与 Settings
+│  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
+│  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
-│  │  ├─ adapters/         mod.rs（注册表/检测） claude.rs codex.rs opencode.rs ccswitch.rs
-│  │  └─ tests.rs          15 项单元/端到端测试
-│  └─ icons/               由 evanone/final/icons/evanone-app-icon-512.png 生成
-├─ dev/                    界面预览页（模拟数据，仅供开发查看）
-└─ package.json
+│  │  ├─ adapters/         mod.rs（注册表/探测） claude.rs claude_desktop.rs codex.rs opencode.rs ccswitch.rs
+│  │  └─ tests.rs          23 项单元/端到端测试 + 1 项本机探测快照（ignored）
+│  └─ icons/
+├─ dev/                    界面预览生成器（gen_preview.py，模拟后端）与截图
+├─ dist/                   打包好的安装包
+└─ README.md
 ```
 
 ## 开发与构建
 
-本机 Rust 工具链装在 `D:\Rust`（`RUSTUP_HOME=D:\Rust\rustup`，`CARGO_HOME=D:\Rust\cargo`），crates 镜像写在 `D:\Rust\cargo\config.toml`（rsproxy sparse）。
+本机 Rust 工具链在 `D:\Rust`（`RUSTUP_HOME=D:\Rust\rustup`，`CARGO_HOME=D:\Rust\cargo`），crates 镜像写在 `D:\Rust\cargo\config.toml`（rsproxy sparse）。
 
 ```bash
 export PATH="/d/Rust/cargo/bin:$PATH" RUSTUP_HOME='D:/Rust/rustup' CARGO_HOME='D:/Rust/cargo'
 cd evanone-connect
 npm install
-cd src-tauri && cargo test           # 15 项测试
-cd .. && npx tauri build --bundles nsis   # 产出安装包
+cd src-tauri && cargo test                        # 23 项测试
+cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探测结果
+cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.1.0_x64-setup.exe`（约 3.6 MB，currentUser 安装，NSIS）。
-已复制一份到 `dist/Evanone-Connect_0.1.0_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.2.0_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
 
-- 安装包内嵌 **WebView2 引导器**（`embedBootstrapper`）：目标机器没有 WebView2 运行时会自动联网安装（约 2 MB，只需一次）。Win11 基本自带 WebView2，正常不会触发。
-- 需要完全离线安装可把 `tauri.conf.json` 的 `webviewInstallMode` 改成 `offlineInstaller`（安装包会增大到约 130 MB，需能访问微软下载源）。
-- 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置与备份在 `%APPDATA%\com.evanone.connect\`。
-- 打包时若 `github.com` 下载 NSIS 插件失败（当前网络环境会 502），可用 `ghproxy.net` 等镜像手动下载 `nsis_tauri_utils-v0.6.1.zip` 解压到 Tauri 缓存（`%LOCALAPPDATA%\tauri`）后再打包。
+- 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
+- 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。
+- 打包时若 `github.com` 下载 NSIS 插件失败（当前网络会 502），用 `ghproxy.net` 手动下载 `nsis_tauri_utils-v0.6.1.zip` 解压到 `%LOCALAPPDATA%\tauri` 后再打包。
 
 ## 已知限制 / 下一步
 
-- **默认接口地址**：`https://api.evanone.com`（Anthropic）与 `https://api.evanone.com/v1`（OpenAI），在应用「接入地址与模型」里可改；模型名默认为空/可填，请按 evanone 控制台实际模型填写。
-- **WSL**：Windows 与 WSL 里的 `~/.claude` 是两份配置，应用只写 Windows 侧；WSL 内需单独配置。
-- **CC Switch 运行中**：检测到进程会提示重启 CC Switch 才会显示新供应商。
-- **环境变量覆盖**：若 shell 里 export 过 `ANTHROPIC_BASE_URL` 等，会覆盖配置文件，预览时会给出警告。
-- **代码签名**：尚未签名，首次运行可能出现 SmartScreen 提示，正式分发需 OV/EV 证书。
-- **待适配**：OpenClaw、Hermes、pi、WorkBuddy、CodeBuddy、Gemini CLI、Codex++ 需要逐一定装抓真实配置后补适配器。
-- **可热更新的适配规则**：后续可把每个客户端的写入规则抽成 JSON manifest 并支持云端下发，新增客户端不必发版。
+- **站点接口需真站联调**：`evanone.com` 目前返回 Cloudflare 525，账号登录、余额、Key 列表逻辑按 New API 体系实现并用本地 Mock 服务器测过（`/api/user/login`、`/api/user/self`、`/api/token/`），真站若字段有差异需按实际返回微调（解析层已做容错：`data.access_token`、`data.items` / `data` 数组等）。
+- **默认接口地址**：`https://api.evanone.com` 与 `https://api.evanone.com/v1` 为占位默认值，可在「接入地址与模型映射」修改。
+- **Codex 模型目录**：只写默认 `model`，不伪造 `model_catalog_json`（其 schema 随版本变化，交给 Codex 自己或 Codex++ 生成）。
+- **Claude 桌面版**：只处理 Windows 的 `Claude-3p`（3p 第三方推理）目录；登录态/账号模式（1p）不在本工具范围内。
+- **WSL**：只写 Windows 侧配置，WSL 里的 `~/.claude` 需单独配置。
+- **代码签名**：尚未签名，首次运行可能出现 SmartScreen 提示。
+- **待适配**：OpenClaw、Hermes、pi、WorkBuddy、CodeBuddy、Gemini CLI（本机已装 WorkBuddy / CodeBuddy / DSH，需要定装抓真实配置后补适配器）。

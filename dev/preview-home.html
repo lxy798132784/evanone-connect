@@ -96,7 +96,15 @@ input, textarea { user-select: text; }
 .key-field input::placeholder { color: var(--dim); }
 
 .checkbox-inline { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.checkbox-inline input { accent-color: #19e6ff; width: 14px; height: 14px; margin: 0; }
+.checkbox-inline input {
+  appearance: none; -webkit-appearance: none; margin: 0; flex: none;
+  width: 15px; height: 15px; border-radius: 4px;
+  border: 1.5px solid rgba(140, 160, 255, 0.45); background: var(--field);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: #04122b; cursor: pointer; transition: all 0.15s;
+}
+.checkbox-inline input:checked { border-color: transparent; background: var(--grad); }
+.checkbox-inline input:checked::after { content: "✓"; line-height: 1; }
 
 .mini {
   height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12px; cursor: pointer;
@@ -260,6 +268,57 @@ td.a { color: var(--cyan); }
   .sec-hint { display: none; }
 }
 
+/* ================= 账号登录 / 模型列表 / 双形态 ================= */
+
+.mode-switch { margin-left: auto; display: inline-flex; background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+.mode-switch button { border: none; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 7px; cursor: pointer; transition: color 0.15s; }
+.mode-switch button:hover { color: var(--text); }
+.mode-switch button.on { color: #04122b; background: var(--grad); font-weight: 600; }
+.mode-switch button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn.small { height: 32px; padding: 0 12px; font-size: 12.5px; border-radius: 9px; }
+.btn.grad { color: #04122b; background: var(--grad); border: none; font-weight: 600; height: 38px; padding: 0 20px; }
+.btn.grad:hover { filter: brightness(1.08); }
+.sec-head .btn { margin-left: 10px; }
+
+.acc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.acc-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.acc-grid label.wide { grid-column: 1 / -1; }
+.acc-grid input { height: 38px; padding: 0 12px; border-radius: 10px; font-size: 13px; background: var(--field); border: 1px solid var(--line); color: var(--text); outline: none; font-family: inherit; transition: border-color 0.15s, box-shadow 0.15s; }
+.acc-grid input:focus { border-color: rgba(25, 230, 255, 0.5); box-shadow: 0 0 0 3px rgba(25, 230, 255, 0.09); }
+.acc-grid input::placeholder { color: #4b5680; }
+#siteBase { font-family: var(--mono); font-size: 12.5px; }
+.acc-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.acc-note { font-size: 12px; color: var(--dim); min-width: 0; line-height: 1.5; }
+.acc-note.err { color: var(--danger); }
+
+.acc-result { margin-top: 14px; border: 1px solid var(--line); background: rgba(10, 17, 48, 0.55); border-radius: 14px; padding: 12px 14px; }
+.acc-user { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acc-name { font-size: 14px; font-weight: 500; }
+.acc-meta { font-size: 12px; color: var(--muted); }
+.acc-keys { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.key-opt { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); cursor: pointer; }
+.key-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.key-opt .k-name { font-size: 12.5px; color: var(--text); }
+.key-opt .k-mask { font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
+.key-opt.on { border-color: rgba(25, 230, 255, 0.55); background: linear-gradient(180deg, rgba(25, 230, 255, 0.10), rgba(46, 107, 255, 0.06)); }
+.key-opt.disabled { opacity: 0.45; }
+.acc-hint { font-size: 12px; color: var(--warn); margin-top: 8px; line-height: 1.6; }
+
+.models { display: flex; flex-wrap: wrap; gap: 8px; }
+.models-empty { font-size: 12.5px; color: var(--dim); line-height: 1.65; }
+.m-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 9px; font-size: 12.5px; font-family: var(--mono); cursor: pointer; color: var(--text); background: rgba(10, 17, 48, 0.72); border: 1px solid var(--line); transition: border-color 0.12s, opacity 0.12s; }
+.m-chip:hover { border-color: var(--line-strong); }
+.m-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.m-chip.on { border-color: rgba(25, 230, 255, 0.5); background: linear-gradient(180deg, rgba(25, 230, 255, 0.10), rgba(46, 107, 255, 0.06)); }
+.m-chip.on .dot { background: var(--cyan); box-shadow: 0 0 8px rgba(25, 230, 255, 0.7); }
+.m-chip.off { color: var(--dim); text-decoration: line-through; opacity: 0.75; }
+
+.t-surfaces { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.surf { font-size: 10.5px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line); color: var(--dim); line-height: 1.7; white-space: nowrap; }
+.surf.on { color: var(--ok); border-color: rgba(57, 217, 138, 0.32); background: rgba(57, 217, 138, 0.07); }
+.t-surfaces .t-path { margin-top: 0; }
+
 </style>
 </head>
 <body>
@@ -269,48 +328,78 @@ td.a { color: var(--cyan); }
         <span class="logo"><svg width="46" height="46" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img"><title>EvanOne symbol</title><defs><linearGradient id="evanone-symbol-color-spec" gradientUnits="userSpaceOnUse" x1="34" y1="214" x2="222" y2="42"><stop offset="0" stop-color="#19E6FF"/><stop offset="0.4" stop-color="#2E6BFF"/><stop offset="0.74" stop-color="#8B5CF6"/><stop offset="1" stop-color="#E14BFF"/></linearGradient><radialGradient id="evanone-symbol-color-core" gradientUnits="userSpaceOnUse" cx="187.3" cy="123.7" r="37.2"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.26" stop-color="#9FF3FF"/><stop offset="0.52" stop-color="#3FA8FF"/><stop offset="0.76" stop-color="#4A5BFF"/><stop offset="0.92" stop-color="#9B4DFF"/><stop offset="1" stop-color="#E14BFF"/></radialGradient></defs><g id="symbol"><path fill="url(#evanone-symbol-color-spec)" d="M 34 35 H 206 V 81 H 80 V 105 H 144 V 151 H 80 V 175 H 206 V 221 H 34 Z"/><circle cx="191" cy="128" r="31" fill="url(#evanone-symbol-color-core)"/></g></svg></span>
         <div class="brand-text">
           <div class="brand-name">Evanone <em>Connect</em></div>
-          <div class="brand-sub">把 evanone 的 API Key 一键接入本地的 AI 编程工具</div>
+          <div class="brand-sub">把 evanone 的 Key 一键接入本地的 AI 编程工具 · 支持 CLI 与桌面版</div>
         </div>
       </div>
-      <div class="home-chip" id="homeChip" title="配置文件所在的主目录"></div>
+      <div class="home-chip" id="homeChip" title="配置主目录"></div>
     </header>
 
     <section class="card">
       <div class="sec-head">
         <span class="sec-no">01</span>
-        <h2>填入 API Key</h2>
-        <span class="sec-hint">只写入本机配置文件，不会上传</span>
-      </div>
-      <div class="key-row">
-        <div class="key-field">
-          <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-          <button id="toggleKey" class="mini" type="button">显示</button>
+        <h2>连接 evanone</h2>
+        <div class="mode-switch" id="modeSwitch">
+          <button data-mode="account" type="button">账号登录本站</button>
+          <button data-mode="manual" type="button">手动粘贴 Key</button>
         </div>
-        <label class="checkbox-inline">
-          <input id="rememberKey" type="checkbox" />
-          <span>记住 Key（明文存在本机）</span>
-        </label>
       </div>
+
+      <div id="accountPane" hidden>
+        <div class="acc-grid">
+          <label class="wide">站点地址<input id="siteBase" type="text" spellcheck="false" placeholder="https://evanone.com" /></label>
+          <label>账号<input id="accUser" type="text" spellcheck="false" autocomplete="username" placeholder="邮箱或用户名" /></label>
+          <label>密码<input id="accPass" type="password" autocomplete="current-password" placeholder="密码" /></label>
+        </div>
+        <div class="acc-row">
+          <button id="loginBtn" class="btn grad" type="button">登录本站</button>
+          <span class="acc-note" id="accNote">登录后自动读取账号下的 API Key 与余额，密码不会保存</span>
+        </div>
+        <div class="acc-result" id="accResult" hidden></div>
+      </div>
+
+      <div id="manualPane">
+        <div class="key-row">
+          <div class="key-field">
+            <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+            <button id="toggleKey" class="mini" type="button">显示</button>
+          </div>
+          <label class="checkbox-inline">
+            <input id="rememberKey" type="checkbox" />
+            <span>记住 Key（明文存在本机）</span>
+          </label>
+        </div>
+      </div>
+
       <details class="adv" id="adv">
-        <summary>接入地址与模型 <span class="adv-sub">默认已填好，可修改</span></summary>
+        <summary>接入地址与模型映射 <span class="adv-sub">默认已填好，可修改</span></summary>
         <div class="adv-grid">
           <label>供应商显示名<input id="providerName" type="text" spellcheck="false" /></label>
-          <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则不改" spellcheck="false" /></label>
-          <label class="wide">Anthropic 接口地址（Claude Code / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
+          <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则不改" spellcheck="false" list="modelOptions" /></label>
+          <label class="wide">Anthropic 接口地址（Claude Code / Claude 桌面版 / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
           <label class="wide">OpenAI 接口地址（Codex）<input id="baseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
-          <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" /></label>
-          <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" /></label>
-          <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" /></label>
-          <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" /></label>
-          <label class="wide">OpenCode 模型列表（英文逗号分隔）<input id="opencodeModels" type="text" placeholder="claude-sonnet-4-6, claude-opus-4-6" spellcheck="false" /></label>
+          <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" list="modelOptions" /></label>
+          <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" list="modelOptions" /></label>
         </div>
       </details>
+      <datalist id="modelOptions"></datalist>
     </section>
 
     <section class="card">
       <div class="sec-head">
         <span class="sec-no">02</span>
-        <h2>选择要接入的客户端</h2>
+        <h2>模型列表</h2>
+        <span class="sec-hint" id="modelsInfo">填入 Key 后自动获取；点一下模型即可启用 / 停用</span>
+        <button id="fetchModelsBtn" class="btn small" type="button">获取模型列表</button>
+      </div>
+      <div class="models" id="models"></div>
+    </section>
+
+    <section class="card">
+      <div class="sec-head">
+        <span class="sec-no">03</span>
+        <h2>选择要接入的应用</h2>
         <span class="sec-hint" id="detectInfo"></span>
       </div>
       <div class="targets" id="targets"></div>
@@ -318,7 +407,7 @@ td.a { color: var(--cyan); }
     </section>
 
     <section class="actions">
-      <div class="actions-text" id="actionText">还没有选择客户端</div>
+      <div class="actions-text" id="actionText">还没有选择应用</div>
       <button id="previewBtn" class="primary" type="button" disabled>预览改动</button>
     </section>
 
@@ -346,116 +435,98 @@ td.a { color: var(--cyan); }
   </div>
 
   <div class="toast" id="toast" hidden></div>
-  <script>
-    // ---- 仅用于静态预览的模拟 Tauri 后端 ----
-    const MOCK_SETTINGS = {
-      provider_name: "Evanone",
-      base_anthropic: "https://api.evanone.com",
-      base_openai: "https://api.evanone.com/v1",
-      claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
-      codex_model: "", opencode_models: ["claude-sonnet-4-6"],
-      opencode_auth: "apiKey", remember_key: false, saved_key: ""
-    };
-    const MOCK_TARGETS = [
-      { id: "claude_code", name: "Claude Code", description: "写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN）", path_hint: "~/.claude/settings.json", installed: true, supported: true, notes: [] },
-      { id: "codex", name: "Codex", description: "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json", path_hint: "~/.codex/config.toml", installed: true, supported: true, notes: [] },
-      { id: "opencode", name: "OpenCode", description: "在 ~/.config/opencode/opencode.json 注册 evanone 供应商并设为默认模型", path_hint: "~/.config/opencode/opencode.json", installed: false, supported: true, notes: [] },
-      { id: "ccswitch", name: "CC Switch", description: "把 Evanone 写入 CC Switch 的供应商列表（Claude + Codex 两组），在 CC Switch 里点启用", path_hint: "~/.cc-switch/cc-switch.db", installed: true, supported: true, notes: [] },
-      { id: "openclaw", name: "OpenClaw", installed: false, supported: false },
-      { id: "hermes", name: "Hermes", installed: false, supported: false },
-      { id: "pi", name: "pi", installed: false, supported: false },
-      { id: "workbuddy", name: "WorkBuddy", installed: true, supported: false },
-      { id: "codebuddy", name: "CodeBuddy", installed: true, supported: false },
-      { id: "gemini_cli", name: "Gemini CLI", installed: true, supported: false },
-      { id: "codexpp", name: "Codex++", installed: true, supported: false }
-    ];
-    const MOCK_PLANS = [
-      {
-        id: "claude_code", name: "Claude Code", ok: true, error: null,
-        files: [{
-          path: "C:\\Users\\19635\\.claude\\settings.json", action: "create",
-          changes: [
-            { field: "env.ANTHROPIC_BASE_URL", before: "（未设置）", after: "https://api.evanone.com" },
-            { field: "env.ANTHROPIC_AUTH_TOKEN", before: "（未设置）", after: "sk-e••••9f2c" }
-          ], note: null
-        }],
-        warnings: [], hint: "重新打开 Claude Code（或新开一个终端）后生效。"
-      },
-      {
-        id: "codex", name: "Codex", ok: true, error: null,
-        files: [
-          {
-            path: "C:\\Users\\19635\\.codex\\config.toml", action: "modify",
-            changes: [
-              { field: "model_provider", before: "custom", after: "evanone" },
-              { field: "model_providers.evanone", before: "（不存在）", after: "新增：base_url = https://api.evanone.com/v1，wire_api = responses" }
-            ], note: null
-          },
-          {
-            path: "C:\\Users\\19635\\.codex\\auth.json", action: "modify",
-            changes: [{ field: "auth.OPENAI_API_KEY", before: "sk-s••••a1b2", after: "sk-e••••9f2c" }], note: null
-          }
-        ],
-        warnings: ["如你同时使用 ChatGPT 官方登录，本次会替换 ~/.codex/auth.json 里的 OPENAI_API_KEY（原文件已备份，可随时回滚）。"],
-        hint: "完全退出并重新打开 Codex 后生效。"
-      },
-      {
-        id: "ccswitch", name: "CC Switch", ok: true, error: null,
-        files: [{
-          path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", action: "db",
-          changes: [
-            { field: "providers[evanone-claude]", before: "（不存在）", after: "新增 Evanone（Claude Code 分组）" },
-            { field: "providers[evanone-codex]", before: "（不存在）", after: "新增 Evanone（Codex 分组）" }
-          ],
-          note: "写入位置：CC Switch 数据库的 providers 表（evanone-claude / evanone-codex）"
-        }],
-        warnings: ["检测到 CC Switch 正在运行：导入后请重启 CC Switch，新的供应商才会出现。"],
-        hint: "打开 CC Switch，在 Claude / Codex 分组里选择 Evanone 并启用；如果它本来就在运行，请先退出再重新打开。"
-      },
-      {
-        id: "opencode", name: "OpenCode", ok: true, error: null,
-        files: [{
-          path: "C:\\Users\\19635\\.config\\opencode\\opencode.json", action: "create",
-          changes: [
-            { field: "providers.evanone", before: "（不存在）", after: "新增供应商（anthropic-compatible），模型：claude-sonnet-4-6" },
-            { field: "model", before: "（未设置）", after: "evanone/claude-sonnet-4-6" }
-          ], note: null
-        }],
-        warnings: [], hint: "OpenCode 会自动热加载配置；新开会话后在 /models 里选择 evanone 的模型即可。"
-      }
-    ];
-    const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code", ok: true }, { id: "codex", name: "Codex", ok: true }] }];
+  
+<script>
+const MOCK_MODELS = ['claude-haiku-4-5', 'claude-opus-4-6', 'claude-sonnet-4-6', 'deepseek-v3.2', 'gemini-2.5-pro', 'gpt-5.4-codex', 'gpt-5.4-mini', 'kimi-k2.5'];
+const MOCK_SETTINGS = {
+  provider_name: "Evanone", base_anthropic: "https://api.evanone.com", base_openai: "https://api.evanone.com/v1",
+  site_base: "https://evanone.com", username: "", login_mode: "manual",
+  claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "", codex_model: "",
+  opencode_models: [], models: [], disabled_models: [], opencode_auth: "apiKey", remember_key: false, saved_key: ""
+};
+const MOCK_TARGETS = [
+  { id: "claude_code", name: "Claude Code", description: "写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN），Claude Code CLI 使用", path_hint: "~/.claude/settings.json", installed: true, supported: true, notes: [], surfaces: [{ kind: "cli", name: "CLI", installed: true }] },
+  { id: "claude_desktop", name: "Claude 桌面版", description: "写入 Claude 桌面版的第三方推理（3p）配置：%LOCALAPPDATA%\\Claude-3p\\configLibrary，并把模型列表设为你在上面启用的模型", path_hint: "%LOCALAPPDATA%\\Claude-3p\\configLibrary", installed: true, supported: true, notes: [], surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
+  { id: "codex", name: "Codex", description: "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json（CLI / 桌面版 / Codex++ 共用）", path_hint: "~/.codex/config.toml", installed: true, supported: true, notes: [], surfaces: [{ kind: "cli", name: "CLI", installed: true }, { kind: "desktop", name: "桌面版", installed: true }, { kind: "host", name: "Codex++", installed: true }] },
+  { id: "opencode", name: "OpenCode", description: "在 ~/.config/opencode/opencode.json 注册 evanone 供应商并设为默认模型", path_hint: "~/.config/opencode/opencode.json", installed: false, supported: true, notes: [], surfaces: [{ kind: "cli", name: "CLI", installed: false }] },
+  { id: "ccswitch", name: "CC Switch", description: "把 Evanone 写入 CC Switch 的供应商列表（Claude + Codex 两组），在 CC Switch 里点启用", path_hint: "~/.cc-switch/cc-switch.db", installed: true, supported: true, notes: [], surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
+  { id: "openclaw", name: "OpenClaw", installed: false, supported: false, surfaces: [{ kind: "cli", name: "CLI", installed: false }] },
+  { id: "hermes", name: "Hermes", installed: false, supported: false, surfaces: [] },
+  { id: "pi", name: "pi", installed: false, supported: false, surfaces: [] },
+  { id: "workbuddy", name: "WorkBuddy", installed: true, supported: false, surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
+  { id: "codebuddy", name: "CodeBuddy", installed: true, supported: false, surfaces: [{ kind: "desktop", name: "桌面版", installed: true }] },
+  { id: "gemini_cli", name: "Gemini CLI", installed: true, supported: false, surfaces: [{ kind: "cli", name: "CLI", installed: true }] }
+];
+const MOCK_PLANS = [
+  { id: "claude_code", name: "Claude Code", ok: true, error: null, files: [{ path: "C:\\Users\\19635\\.claude\\settings.json", action: "modify", changes: [
+      { field: "env.ANTHROPIC_BASE_URL", before: "（未设置）", after: "https://api.evanone.com" },
+      { field: "env.ANTHROPIC_AUTH_TOKEN", before: "（未设置）", after: "sk-e••••9f2c" },
+      { field: "env.ANTHROPIC_MODEL", before: "（未设置）", after: "claude-sonnet-4-6" } ], note: null }],
+    warnings: [], hint: "重新打开 Claude Code（或新开一个终端）后生效。" },
+  { id: "claude_desktop", name: "Claude 桌面版", ok: true, error: null, files: [
+      { path: "C:\\Users\\19635\\AppData\\Local\\Claude-3p\\claude_desktop_config.json", action: "modify", changes: [{ field: "deploymentMode", before: "1p", after: "3p" }], note: "开启第三方推理（3p）模式；其他偏好项保持不变" },
+      { path: "C:\\Users\\19635\\AppData\\Local\\Claude-3p\\configLibrary\\3f9a1c2e-....json", action: "create", changes: [{ field: "configLibrary/3f9a1c2e.json", before: "（不存在）", after: "新增供应商配置（gateway）：6 个模型" }], note: "inferenceProvider = gateway，baseUrl = https://api.evanone.com，模型 6 个" },
+      { path: "C:\\Users\\19635\\AppData\\Local\\Claude-3p\\configLibrary\\_meta.json", action: "modify", changes: [{ field: "_meta.json · appliedId", before: "00000000-...-157210（CC Switch）", after: "3f9a1c2e-...（Evanone）" }], note: null }],
+    warnings: [], hint: "完全退出并重新打开 Claude 桌面版后生效（第三方推理模式）。" },
+  { id: "codex", name: "Codex", ok: true, error: null, files: [
+      { path: "C:\\Users\\19635\\.codex\\config.toml", action: "modify", changes: [
+        { field: "model_provider", before: "custom", after: "evanone" },
+        { field: "model", before: "gpt-5.5", after: "gpt-5.4-codex" },
+        { field: "model_providers.evanone", before: "（不存在）", after: "新增：base_url = https://api.evanone.com/v1，wire_api = responses" } ], note: null }],
+    warnings: ["如你同时使用 ChatGPT 官方登录，本次会替换 ~/.codex/auth.json 里的 OPENAI_API_KEY（原文件已备份，可随时回滚）。"], hint: "完全退出并重新打开 Codex 后生效。" },
+  { id: "ccswitch", name: "CC Switch", ok: true, error: null, files: [{ path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", action: "db", changes: [
+      { field: "providers[evanone-claude]", before: "（不存在）", after: "新增 Evanone（Claude Code 分组）" },
+      { field: "providers[evanone-codex]", before: "（不存在）", after: "新增 Evanone（Codex 分组）" } ], note: "写入位置：CC Switch 数据库的 providers 表（evanone-claude / evanone-codex）" }],
+    warnings: ["检测到 CC Switch 正在运行：导入后请重启 CC Switch，新的供应商才会出现。"], hint: "打开 CC Switch，在 Claude / Codex 分组里选择 Evanone 并启用。" }
+];
+const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code", ok: true }, { id: "codex", name: "Codex", ok: true }] }];
 
-    window.__TAURI__ = {
-      core: {
-        invoke: async (cmd, args) => {
-          if (cmd === "load_settings") return JSON.parse(JSON.stringify(MOCK_SETTINGS));
-          if (cmd === "save_settings") return null;
-          if (cmd === "detect_targets") return MOCK_TARGETS;
-          if (cmd === "preview_import") return MOCK_PLANS.filter(p => args.targets.includes(p.id));
-          if (cmd === "apply_import") return {
-            tx_id: "1790000000000-abc123", can_rollback: true,
-            results: MOCK_PLANS.filter(p => args.targets.includes(p.id)).map(p => ({ id: p.id, name: p.name, ok: true, message: "已写入 " + p.files.length + " 处配置。", details: [p.hint, ...p.warnings] }))
-          };
-          if (cmd === "rollback_transaction") return [{ id: "claude_code", name: "Claude Code", ok: true, message: "已恢复到导入前的状态。", details: [] }];
-          if (cmd === "list_transactions") return MOCK_TX;
-          return null;
-        }
-      }
-    };
-    const AUTO = false;
-    window.addEventListener("load", () => {
-      if (!AUTO) return;
+window.__TAURI__ = { core: { invoke: async (cmd, args) => {
+  if (cmd === "load_settings") return JSON.parse(JSON.stringify(MOCK_SETTINGS));
+  if (cmd === "save_settings") return null;
+  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect" };
+  if (cmd === "detect_targets") return MOCK_TARGETS;
+  if (cmd === "site_login") return { ok: true, access_token: "tok", notice: null,
+    user: { id: 7, username: "lxy798132784", display_name: "lxy", quota: 12345000, used_quota: 2500000, balance: 24.69, group: "default" },
+    keys: [ { id: 1, name: "默认 Key", key: "sk-evanone-demo-key-00009f2c", masked: "sk-e••••9f2c", status: 1, unlimited_quota: true, remain_quota: 0 },
+            { id: 2, name: "给 Claude Code 用", key: "sk-evanone-demo-key-1111abcd", masked: "sk-e••••abcd", status: 1, unlimited_quota: false, remain_quota: 5000000 } ] };
+  if (cmd === "fetch_models") return { models: MOCK_MODELS, source: "https://api.evanone.com/v1/models", tried: [] };
+  if (cmd === "preview_import") return MOCK_PLANS.filter(p => args.targets.includes(p.id));
+  if (cmd === "apply_import") return { tx_id: "1790000000000-abc123", can_rollback: true,
+    results: MOCK_PLANS.filter(p => args.targets.includes(p.id)).map(p => ({ id: p.id, name: p.name, ok: true, message: "已写入 " + p.files.length + " 处配置。", details: [p.hint, ...p.warnings] })) };
+  if (cmd === "rollback_transaction") return [{ id: "claude_code", name: "Claude Code", ok: true, message: "已恢复到导入前的状态。", details: [] }];
+  if (cmd === "list_transactions") return MOCK_TX;
+  return null;
+} } };
+
+const AUTO = "home";
+function setVal(sel, v) { const el = document.querySelector(sel); if (!el) return; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }
+window.addEventListener("load", () => {
+  if (!AUTO) return;
+  setTimeout(async () => {
+    if (AUTO === "home") {
+      setVal("#key", "sk-evanone-demo-key-00009f2c");
+      document.querySelector("#fetchModelsBtn").click();
       setTimeout(() => {
-        const k = document.getElementById("key");
-        k.value = "sk-evanone-demo-key-00009f2c";
-        k.dispatchEvent(new Event("input", { bubbles: true }));
-        const c = document.querySelector('.target[data-id="opencode"]');
-        if (c) c.click();
-        document.getElementById("previewBtn").click();
-      }, 500);
-    });
-  </script>
+        const chip = document.querySelector('.m-chip[data-id="gpt-5.4-mini"]');
+        if (chip) chip.click();
+        const chip2 = document.querySelector('.m-chip[data-id="claude-haiku-4-5"]');
+        if (chip2) chip2.click();
+      }, 350);
+    } else if (AUTO === "account") {
+      document.querySelector('#modeSwitch button[data-mode="account"]').click();
+      setVal("#accUser", "lxy798132784");
+      setVal("#accPass", "demo-password");
+      document.querySelector("#loginBtn").click();
+    } else if (AUTO === "modal") {
+      setVal("#key", "sk-evanone-demo-key-00009f2c");
+      document.querySelector("#fetchModelsBtn").click();
+      setTimeout(() => document.querySelector("#previewBtn").click(), 400);
+    }
+  }, 400);
+});
+</script>
+
 <script>
 const { invoke } = window.__TAURI__.core;
 const $ = (s, root = document) => root.querySelector(s);
@@ -465,9 +536,20 @@ const esc = (s) =>
 
 const BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: "写入数据库" };
 const ADV_FIELDS = [
-  "providerName", "codexModel", "baseAnthropic", "baseOpenai",
-  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku", "opencodeModels",
+  "providerName", "codexModel", "baseAnthropic", "baseOpenai", "siteBase", "accUser",
+  "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku",
 ];
+const FALLBACK_SETTINGS = {
+  provider_name: "Evanone",
+  base_anthropic: "https://api.evanone.com",
+  base_openai: "https://api.evanone.com/v1",
+  site_base: "https://evanone.com",
+  username: "",
+  login_mode: "manual",
+  claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
+  codex_model: "", opencode_models: [], models: [], disabled_models: [],
+  opencode_auth: "apiKey", remember_key: false, saved_key: "",
+};
 
 let settings = null;
 let targets = [];
@@ -475,6 +557,24 @@ let selected = new Set();
 let busy = false;
 let lastKey = "";
 let saveTimer = null;
+let mode = "manual";
+let disabledModels = new Set();
+let account = { loggedIn: false, token: "", user: null, keys: [], keyIndex: -1 };
+
+/* ---------------- 基础取值 ---------------- */
+
+function enabledModels() {
+  const ms = (settings && settings.models) || [];
+  return ms.filter((m) => !disabledModels.has(m));
+}
+
+function effectiveKey() {
+  if (mode === "account") {
+    const k = account.loggedIn ? account.keys[account.keyIndex] : null;
+    return k ? k.key : "";
+  }
+  return $("#key").value.trim();
+}
 
 /* ---------------- settings ---------------- */
 
@@ -482,30 +582,35 @@ function fillSettings(s) {
   $("#providerName").value = s.provider_name || "";
   $("#baseAnthropic").value = s.base_anthropic || "";
   $("#baseOpenai").value = s.base_openai || "";
+  $("#siteBase").value = s.site_base || "";
+  $("#accUser").value = s.username || "";
   $("#claudeModel").value = s.claude_model || "";
   $("#claudeOpus").value = s.claude_opus || "";
   $("#claudeSonnet").value = s.claude_sonnet || "";
   $("#claudeHaiku").value = s.claude_haiku || "";
   $("#codexModel").value = s.codex_model || "";
-  $("#opencodeModels").value = (s.opencode_models || []).join(", ");
   $("#rememberKey").checked = !!s.remember_key;
   if (s.remember_key && s.saved_key) $("#key").value = s.saved_key;
 }
 
 function collectSettings() {
-  const list = (v) => v.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
   const keyVal = $("#key").value.trim();
   const remember = $("#rememberKey").checked;
   return {
     provider_name: $("#providerName").value.trim() || "Evanone",
     base_anthropic: $("#baseAnthropic").value.trim() || "https://api.evanone.com",
     base_openai: $("#baseOpenai").value.trim() || "https://api.evanone.com/v1",
+    site_base: $("#siteBase").value.trim() || "https://evanone.com",
+    username: $("#accUser").value.trim(),
+    login_mode: mode,
     claude_model: $("#claudeModel").value.trim(),
     claude_opus: $("#claudeOpus").value.trim(),
     claude_sonnet: $("#claudeSonnet").value.trim(),
     claude_haiku: $("#claudeHaiku").value.trim(),
     codex_model: $("#codexModel").value.trim(),
-    opencode_models: list($("#opencodeModels").value),
+    opencode_models: [],
+    models: (settings && settings.models) || [],
+    disabled_models: Array.from(disabledModels),
     opencode_auth: "apiKey",
     remember_key: remember,
     saved_key: remember ? keyVal : "",
@@ -524,7 +629,165 @@ function scheduleSave() {
   }, 250);
 }
 
-/* ---------------- targets ---------------- */
+/* ---------------- 模式切换 ---------------- */
+
+function setMode(m, silent = false) {
+  mode = m;
+  $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  $("#accountPane").hidden = m !== "account";
+  $("#manualPane").hidden = m !== "manual";
+  if (!silent) {
+    updateActionState();
+    scheduleSave();
+  }
+}
+
+/* ---------------- 账号登录 ---------------- */
+
+function renderAccount(notice) {
+  const box = $("#accResult");
+  if (!account.loggedIn) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const u = account.user || {};
+  const keys = account.keys || [];
+  const keysHtml = keys.length
+    ? `<div class="acc-keys">${keys
+        .map(
+          (k, i) =>
+            `<label class="key-opt ${i === account.keyIndex ? "on" : ""} ${k.status !== 1 ? "disabled" : ""}">` +
+            `<input type="radio" name="acckey" value="${i}" ${i === account.keyIndex ? "checked" : ""} ${k.status !== 1 ? "disabled" : ""}/>` +
+            `<span class="k-name">${esc(k.name || "未命名 Key")}</span><span class="k-mask">${esc(k.masked)}</span></label>`
+        )
+        .join("")}</div>`
+    : "";
+  box.innerHTML =
+    `<div class="acc-user"><span class="pill ok">已登录</span><span class="acc-name">${esc(u.display_name || u.username || "")}</span>` +
+    `<span class="acc-meta">余额 $${Number(u.balance || 0).toFixed(2)} · 已用 $${(Number(u.used_quota || 0) / 500000).toFixed(2)} · 分组 ${esc(u.group || "default")}</span></div>` +
+    keysHtml +
+    (notice ? `<div class="acc-hint">${esc(notice)}</div>` : "");
+  box.hidden = false;
+  $$('input[name="acckey"]', box).forEach((r) =>
+    r.addEventListener("change", async () => {
+      account.keyIndex = Number(r.value);
+      renderAccount(null);
+      updateActionState();
+      await fetchModels(true);
+    })
+  );
+}
+
+async function doLogin() {
+  const site = $("#siteBase").value.trim() || "https://evanone.com";
+  const user = $("#accUser").value.trim();
+  const pass = $("#accPass").value;
+  if (!user || !pass) {
+    toast("请输入账号和密码");
+    return;
+  }
+  if (busy) return;
+  const note = $("#accNote");
+  note.classList.remove("err");
+  note.textContent = "正在登录…";
+  $("#loginBtn").disabled = true;
+  try {
+    const res = await invoke("site_login", { site, user, pass });
+    account.loggedIn = true;
+    account.token = res.access_token || "";
+    account.user = res.user || {};
+    account.keys = res.keys || [];
+    account.keyIndex = account.keys.findIndex((k) => k.status === 1);
+    if (account.keyIndex < 0 && account.keys.length) account.keyIndex = 0;
+    note.textContent = "已登录（密码不保存）；可在下方切换该账号的 API Key";
+    renderAccount(res.notice || null);
+    $("#accPass").value = "";
+    scheduleSave();
+    if (account.keyIndex >= 0) await fetchModels(true);
+    else updateActionState();
+  } catch (e) {
+    note.classList.add("err");
+    note.textContent = String(e);
+    toast("登录失败");
+  }
+  $("#loginBtn").disabled = false;
+}
+
+/* ---------------- 模型列表 ---------------- */
+
+function refreshDatalist() {
+  $("#modelOptions").innerHTML = enabledModels()
+    .map((m) => `<option value="${esc(m)}"></option>`)
+    .join("");
+}
+
+function renderModels(info) {
+  const ms = (settings && settings.models) || [];
+  const en = enabledModels();
+  const box = $("#models");
+  if (!ms.length) {
+    box.innerHTML =
+      '<div class="models-empty">还没有模型列表。填入 Key 或登录账号选好 Key 后，点右上角「获取模型列表」（会自动请求 OpenAI / Anthropic 两种接口）；也可以展开「接入地址与模型映射」手动填写模型名。</div>';
+  } else {
+    box.innerHTML = ms
+      .map(
+        (m) =>
+          `<button type="button" class="m-chip ${disabledModels.has(m) ? "off" : "on"}" data-id="${esc(m)}"><span class="dot"></span>${esc(m)}</button>`
+      )
+      .join("");
+    $$(".m-chip", box).forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = b.dataset.id;
+        if (disabledModels.has(id)) disabledModels.delete(id);
+        else disabledModels.add(id);
+        settings.disabled_models = Array.from(disabledModels);
+        renderModels(info);
+        scheduleSave();
+        updateActionState();
+      })
+    );
+  }
+  $("#modelsInfo").textContent = ms.length
+    ? `${info && info.source ? "来源 " + info.source + " · " : ""}共 ${ms.length} 个，已启用 ${en.length} 个；点一下模型即可停用 / 启用`
+    : "填入 Key 后自动获取；点一下模型即可启用 / 停用";
+  refreshDatalist();
+}
+
+async function fetchModels(auto = false) {
+  const key = effectiveKey();
+  if (!key) {
+    if (!auto) toast("请先填入 Key，或登录账号并选择 Key");
+    return;
+  }
+  const btn = $("#fetchModelsBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "获取中…";
+  try {
+    const s = collectSettings();
+    const res = await invoke("fetch_models", { key, settings: s });
+    settings.models = res.models;
+    disabledModels = new Set(Array.from(disabledModels).filter((m) => res.models.includes(m)));
+    settings.disabled_models = Array.from(disabledModels);
+    const pick = (re) => res.models.find((m) => re.test(m)) || res.models[0] || "";
+    if (!$("#claudeModel").value.trim()) $("#claudeModel").value = pick(/claude/i);
+    if (!$("#codexModel").value.trim()) $("#codexModel").value = pick(/gpt|codex|sol/i);
+    renderModels({ source: res.source });
+    settings = collectSettings();
+    await invoke("save_settings", { settings });
+    toast(`已获取 ${res.models.length} 个模型`);
+  } catch (e) {
+    const msg = String(e).replace(/^Error:\s*/, "");
+    toast("获取模型失败：" + msg.split("\n")[0]);
+    renderModels();
+  }
+  btn.disabled = false;
+  btn.textContent = "获取模型列表";
+  updateActionState();
+}
+
+/* ---------------- 目标应用 ---------------- */
 
 function nameOf(id) {
   const t = targets.find((x) => x.id === id);
@@ -538,12 +801,15 @@ function renderTargets() {
     const el = document.createElement("div");
     el.className = "target" + (selected.has(t.id) ? " on" : "") + (busy ? " disabled" : "");
     el.dataset.id = t.id;
+    const surfs = (t.surfaces || [])
+      .map((sf) => `<span class="surf ${sf.installed ? "on" : ""}">${esc(sf.name)}${sf.installed ? " · 已找到" : " · 未找到"}</span>`)
+      .join("");
     el.innerHTML =
       '<div class="t-check"></div>' +
       '<div class="t-main">' +
-      '<div class="t-row"><span class="t-name"></span>' +
-      `<span class="pill ${t.installed ? "ok" : "no"}">${t.installed ? "已检测到" : "未检测到 · 可预配置"}</span></div>` +
-      '<div class="t-desc"></div><div class="t-path"></div></div>';
+      `<div class="t-row"><span class="t-name"></span><span class="pill ${t.installed ? "ok" : "no"}">${t.installed ? "已检测到" : "未检测到 · 可预配置"}</span></div>` +
+      '<div class="t-desc"></div>' +
+      `<div class="t-surfaces">${surfs}<span class="t-path"></span></div></div>`;
     $(".t-name", el).textContent = t.name;
     $(".t-desc", el).textContent = t.description;
     $(".t-path", el).textContent = t.path_hint;
@@ -560,29 +826,34 @@ function renderTargets() {
   const p = $("#planned");
   p.innerHTML =
     "<span>即将支持：</span>" +
-    planned.map((t) => `<span class="chip ${t.installed ? "inst" : ""}">${esc(t.name)}${t.installed ? " · 已安装" : ""}</span>`).join("");
+    planned
+      .map((t) => `<span class="chip ${t.installed ? "inst" : ""}">${esc(t.name)}${t.installed ? " · 已安装" : ""}</span>`)
+      .join("");
 
   const installed = targets.filter((x) => x.supported && x.installed).length;
   $("#detectInfo").textContent = installed
-    ? `已在本机检测到 ${installed} 个客户端`
-    : "本机未检测到已安装的客户端，仍可直接预配置";
+    ? `已在本机找到 ${installed} 个应用（CLI / 桌面版自动识别），已自动勾选`
+    : "本机未检测到已安装的应用，仍可直接预配置";
 
   updateActionState();
 }
 
 function updateActionState() {
   const n = selected.size;
-  const keyOk = $("#key").value.trim().length > 0;
+  const keyOk = effectiveKey().length > 0;
   $("#previewBtn").disabled = busy || n === 0 || !keyOk;
   $("#previewBtn").textContent = busy ? "处理中…" : "预览改动";
-  $("#actionText").textContent = n === 0
-    ? "还没有选择客户端"
-    : `已选 ${n} 个客户端：${Array.from(selected).map(nameOf).join("、")}`;
+  const names = Array.from(selected).map(nameOf).join("、");
+  $("#actionText").textContent =
+    n === 0
+      ? "还没有选择应用"
+      : `已选 ${n} 个应用：${names}${keyOk ? "" : "（还缺 API Key）"}`;
 }
 
 function setBusy(v) {
   busy = v;
   renderTargets();
+  $$("#modeSwitch button").forEach((b) => (b.disabled = v));
   updateActionState();
 }
 
@@ -617,7 +888,7 @@ function toast(msg) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 3200);
+  toastTimer = setTimeout(() => (t.hidden = true), 3600);
 }
 
 /* ---------------- preview / apply ---------------- */
@@ -670,7 +941,7 @@ function showPreview(plans) {
     buttons: [
       { label: "取消", cls: "btn", onClick: closeModal },
       {
-        label: okPlans.length ? `确认写入（${okPlans.length} 个客户端）` : "没有可写入的内容",
+        label: okPlans.length ? `确认写入（${okPlans.length} 个应用）` : "没有可写入的内容",
         cls: "primary small",
         disabled: okPlans.length === 0,
         onClick: doApply,
@@ -697,7 +968,7 @@ function showResult(res, title = "导入结果") {
 }
 
 async function onPreview() {
-  const key = $("#key").value.trim();
+  const key = effectiveKey();
   if (!key || selected.size === 0 || busy) return;
   setBusy(true);
   try {
@@ -787,21 +1058,43 @@ async function init() {
   } catch (e) {
     settings = null;
   }
-  if (settings) fillSettings(settings);
+  if (!settings) settings = { ...FALLBACK_SETTINGS };
+  disabledModels = new Set(settings.disabled_models || []);
+  fillSettings(settings);
+  setMode(settings.login_mode === "account" ? "account" : "manual", true);
+  renderModels();
 
   try {
     targets = await invoke("detect_targets");
   } catch (e) {
     targets = [];
-    toast("检测客户端失败：" + e);
+    toast("检测应用失败：" + e);
   }
-
   selected = new Set(targets.filter((t) => t.supported && t.installed).map((t) => t.id));
   renderTargets();
 
-  const home = targets.length ? "" : "";
-  void home;
+  try {
+    const info = await invoke("app_info");
+    const chip = $("#homeChip");
+    if (info && info.home) {
+      chip.textContent = "主目录 " + info.home;
+      chip.title = "配置主目录：" + info.home + "\n备份与设置：" + info.data_dir;
+    }
+  } catch (e) {
+    /* 仅展示用途 */
+  }
 
+  $$("#modeSwitch button").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (busy) return;
+      setMode(b.dataset.mode);
+    })
+  );
+  $("#loginBtn").addEventListener("click", doLogin);
+  $("#accPass").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doLogin();
+  });
+  $("#fetchModelsBtn").addEventListener("click", () => fetchModels(false));
   $("#key").addEventListener("input", () => {
     updateActionState();
     scheduleSave();
