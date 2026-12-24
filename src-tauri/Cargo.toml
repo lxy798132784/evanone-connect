@@ -1,0 +1,29 @@
+[package]
+name = "evanone-connect"
+version = "0.1.0"
+description = "Evanone Connect - 一键把 evanone 的 API Key 接入本地 AI 编程工具"
+authors = ["Evanone"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "evanone_connect_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml_edit = "0.22"
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+panic = "abort"

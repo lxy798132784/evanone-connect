@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Evanone Connect</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <img class="logo" src="assets/symbol.svg" alt="Evanone" />
+        <div class="brand-text">
+          <div class="brand-name">Evanone <em>Connect</em></div>
+          <div class="brand-sub">把 evanone 的 API Key 一键接入本地的 AI 编程工具</div>
+        </div>
+      </div>
+      <div class="home-chip" id="homeChip" title="配置文件所在的主目录"></div>
+    </header>
+
+    <section class="card">
+      <div class="sec-head">
+        <span class="sec-no">01</span>
+        <h2>填入 API Key</h2>
+        <span class="sec-hint">只写入本机配置文件，不会上传</span>
+      </div>
+      <div class="key-row">
+        <div class="key-field">
+          <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+          <button id="toggleKey" class="mini" type="button">显示</button>
+        </div>
+        <label class="checkbox-inline">
+          <input id="rememberKey" type="checkbox" />
+          <span>记住 Key（明文存在本机）</span>
+        </label>
+      </div>
+      <details class="adv" id="adv">
+        <summary>接入地址与模型 <span class="adv-sub">默认已填好，可修改</span></summary>
+        <div class="adv-grid">
+          <label>供应商显示名<input id="providerName" type="text" spellcheck="false" /></label>
+          <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则不改" spellcheck="false" /></label>
+          <label class="wide">Anthropic 接口地址（Claude Code / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
+          <label class="wide">OpenAI 接口地址（Codex）<input id="baseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
+          <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" /></label>
+          <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" /></label>
+          <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" /></label>
+          <label>Claude Haiku（可选）<input id="claudeHaiku" type="text" placeholder="ANTHROPIC_DEFAULT_HAIKU_MODEL" spellcheck="false" /></label>
+          <label class="wide">OpenCode 模型列表（英文逗号分隔）<input id="opencodeModels" type="text" placeholder="claude-sonnet-4-6, claude-opus-4-6" spellcheck="false" /></label>
+        </div>
+      </details>
+    </section>
+
+    <section class="card">
+      <div class="sec-head">
+        <span class="sec-no">02</span>
+        <h2>选择要接入的客户端</h2>
+        <span class="sec-hint" id="detectInfo"></span>
+      </div>
+      <div class="targets" id="targets"></div>
+      <div class="planned" id="planned"></div>
+    </section>
+
+    <section class="actions">
+      <div class="actions-text" id="actionText">还没有选择客户端</div>
+      <button id="previewBtn" class="primary" type="button" disabled>预览改动</button>
+    </section>
+
+    <section class="history" id="history" hidden>
+      <div class="history-head">
+        <h3>最近的导入</h3>
+        <span>每次写入都会自动备份，可一键回滚</span>
+      </div>
+      <div id="historyList"></div>
+    </section>
+  </div>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="modal" id="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="modalTitle"></div>
+          <div class="modal-sub" id="modalSub"></div>
+        </div>
+        <button class="mini" id="modalClose" type="button">关闭</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot" id="modalFoot"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

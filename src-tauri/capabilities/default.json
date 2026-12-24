@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Evanone Connect main window capability",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

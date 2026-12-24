@@ -1,0 +1,14 @@
+{
+  "name": "evanone-connect",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Evanone Connect - 一键把 evanone 的 API Key 接入本地 AI 编程工具",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
