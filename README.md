@@ -8,7 +8,7 @@
 ## 能力一览
 
 ### 1. 连接方式
-- **账号登录本站**：填站点地址（默认 `https://evanone.com`）、账号、密码 → 调 New API / One API 体系的 `POST /api/user/login`，再读 `GET /api/user/self` 与 `GET /api/token/`，展示用户名、余额、账号下的 API Key 列表（打码展示 `sk-e••••9f2c`），选中即用。密码不保存，Access Token 只在内存中。
+- **账号登录本站**：填站点地址（默认 `https://evanone.com`）、账号、密码 → 调 New API / One API 体系的 `POST /api/user/login`，再读 `GET /api/user/self` 与 `GET /api/token/`，展示用户名、余额、账号下的 API Key 列表（打码展示 `sk-e••••9f2c`），选中即用。密码不保存，Access Token 只在内存中。登录后出现「退出登录」按钮（登录按钮变为「重新登录」）：点击退出会立即清空内存中的 Access Token 与全部明文 Key、隐藏账号与 Key 面板，可重新登录或切回手动粘贴 Key。
 - **手动粘贴 Key**：第三方 Key + 自定义 Anthropic / OpenAI 接口地址，和 v0.1 一样可用；勾选「记住 Key」才会明文落盘。
 - 登录成功后自动拉取一次模型列表；站点接口异常时会给出明确提示并建议改用手动模式。
 

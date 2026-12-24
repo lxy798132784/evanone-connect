@@ -123,6 +123,9 @@ function setMode(m, silent = false) {
 
 function renderAccount(notice) {
   const box = $("#accResult");
+  const logoutBtn = $("#logoutBtn");
+  if (logoutBtn) logoutBtn.hidden = !account.loggedIn;
+  $("#loginBtn").textContent = account.loggedIn ? "重新登录" : "登录本站";
   if (!account.loggedIn) {
     box.hidden = true;
     box.innerHTML = "";
@@ -189,6 +192,18 @@ async function doLogin() {
     toast("登录失败");
   }
   $("#loginBtn").disabled = false;
+}
+
+function doLogout() {
+  // 立即清空内存中的会话 token 与账号名下全部明文 Key
+  account = { loggedIn: false, token: "", user: null, keys: [], keyIndex: -1 };
+  $("#accPass").value = "";
+  const note = $("#accNote");
+  note.classList.remove("err");
+  note.textContent = "已退出登录，内存中的账号与 Key 信息已清除；可重新登录或切换手动粘贴 Key";
+  renderAccount(null);
+  updateActionState();
+  toast("已退出登录");
 }
 
 /* ---------------- 模型列表 ---------------- */
@@ -570,6 +585,7 @@ async function init() {
     })
   );
   $("#loginBtn").addEventListener("click", doLogin);
+  $("#logoutBtn").addEventListener("click", doLogout);
   $("#accPass").addEventListener("keydown", (e) => {
     if (e.key === "Enter") doLogin();
   });
