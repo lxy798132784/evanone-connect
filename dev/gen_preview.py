@@ -48,6 +48,79 @@ const MOCK_PLANS = [
 ];
 const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code", ok: true }, { id: "codex", name: "Codex", ok: true }] }];
 
+
+const MOCK_EDITION_MAP = {
+  codex: [
+    { id: "cli", label: "Codex CLI（命令行）", kind: "cli", method_label: "官方 GitHub 二进制包（免 Node）", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin", large_download: false, note: "下载官方 codex.exe 压缩包并解压到所选目录，自动校验并加入 PATH。" },
+    { id: "desktop", label: "Codex 桌面版（ChatGPT 应用）", kind: "desktop", method_label: "官方 MSIX 包", supports_custom_dir: false, default_dir: "", large_download: true, note: "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。" }
+  ],
+  qoder: [
+    { id: "cli", label: "Qoder CLI 国际版", kind: "cli", method_label: "官方 npm 包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\Qoder CLI", large_download: false, note: "国际版命令行（qodercli）。" },
+    { id: "cli_cn", label: "Qoder CLI 国内版", kind: "cli", method_label: "官方 npm 包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\Qoder CN CLI", large_download: false, note: "国内版命令行（qoderclicn）。" },
+    { id: "desktop", label: "Qoder IDE 桌面版", kind: "desktop", method_label: "官方 Inno 安装包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\Qoder IDE", large_download: false, note: "Qoder IDE 图形桌面端。" }
+  ],
+  agy: [
+    { id: "cli", label: "Antigravity CLI（命令行）", kind: "cli", method_label: "官方原生二进制（SHA512 校验）", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\agy\\bin", large_download: false, note: "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512。" },
+    { id: "desktop", label: "Antigravity 桌面版", kind: "desktop", method_label: "官方 NSIS 安装包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\antigravity", large_download: true, note: "NSIS 静默安装并支持自定义目录。" }
+  ]
+};
+let MOCK_TOOL_TASKS = [];
+let MOCK_TASK_SEQ = 0;
+let MOCK_LATEST_MAP = {
+  codex: { cli: ["0.175.0", "0.180.0", false], desktop: ["26.1218.5643.0", "26.1218.6710.0", true] },
+  agy: { cli: ["", "1.6.4", false], desktop: ["2.43.0", "2.43.1", true] },
+  qoder: { cli: ["", "1.2.5", false], cli_cn: ["1.2.0", "1.2.5", true], desktop: ["", "1.106.3", false] },
+  claude_code: { cli: ["2.1.350", "2.1.358", true] },
+  claude_desktop: { desktop: ["19.56994.1.0", "19.39161.7", false] }
+};
+function mockInspectEditions(appId) {
+  const t = MOCK_TARGETS.find(x => x.id === appId) || { installed: false, surfaces: [] };
+  let list = MOCK_EDITION_MAP[appId];
+  if (!list) {
+    const isDesk = t.surfaces && t.surfaces[0] && t.surfaces[0].kind === "desktop";
+    list = [{ id: isDesk ? "desktop" : "cli", label: t.name + (isDesk ? " 桌面版" : " CLI"), kind: isDesk ? "desktop" : "cli", method_label: isDesk ? "官方 NSIS 安装包" : "官方原生二进制（免 Node）", supports_custom_dir: true, default_dir: "C:\\Tools\\" + appId, large_download: false, note: "模拟安装说明。" }];
+  }
+  return list.map(e => {
+    const spec = (MOCK_LATEST_MAP[appId] || {})[e.id];
+    const inst = spec ? (spec[0] !== "" || spec[2]) : (appId === "agy" && e.id === "desktop") || (appId === "codex" && e.id === "desktop") || (appId === "claude_code");
+    const lv = spec ? spec[0] : (inst ? "1.0.0" : "");
+    const rv = spec ? spec[1] : "2.5.0";
+    const runningTask = MOCK_TOOL_TASKS.find(x => x.app_id === appId && x.edition_id === e.id && x.status === "running");
+    return Object.assign({}, e, {
+      installed: !!inst, local_version: lv, latest_version: rv,
+      update_available: !!(inst && spec && spec[2]),
+      running: !!runningTask, task_status: runningTask ? runningTask.status : "", task_percent: runningTask ? runningTask.percent : 0, task_stage: runningTask ? runningTask.stage : ""
+    });
+  });
+}
+function mockAdvanceTasks() {
+  for (const t of MOCK_TOOL_TASKS) {
+    if (t.status !== "running") continue;
+    t._ticks = (t._ticks || 0) + 1;
+    if (t._ticks >= 5) {
+      if (window.__mockFailNext) {
+        window.__mockFailNext = false;
+        t.status = "error"; t.stage = "安装失败"; t.error = "模拟下载超时：network timeout while fetching installer（可切换国内镜像加速重试）";
+        t.finished_at = Date.now();
+        t.logs.push("curl: (28) Operation timed out after 20000 milliseconds", "✘ 安装失败：" + t.error);
+      } else {
+        t.status = "done"; t.stage = "完成"; t.percent = 100;
+        t.downloaded_bytes = t.total_bytes || 50000000;
+        t.version_after = t.version_before ? "9.9.9" : "9.9.9";
+        t.finished_at = Date.now();
+        t.logs.push("下载完成，SHA256 校验通过", "静默安装参数已执行，退出码 0", "✔ 安装完成", "可执行文件已就绪");
+        const mt = MOCK_TARGETS.find(x => x.id === t.app_id);
+        if (mt) { mt.installed = true; (mt.surfaces || []).forEach(sf => { sf.installed = true; }); }
+      }
+    } else {
+      t.percent = [8, 22, 48, 76][t._ticks - 1] || 85;
+      t.stage = t._ticks < 4 ? "正在下载安装包" : "正在静默安装（无弹窗）";
+      t.downloaded_bytes = Math.round((t.total_bytes || 50000000) * (t.percent / 100));
+      t.logs.push(`[mock] 下载进度 ${Math.round(t.percent)}%`);
+    }
+  }
+}
+
 let MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(Object.assign({ target_overrides: {} }, MOCK_SETTINGS)));
 const MOCK_EXISTING = { env: { OLD: "1", KEEP: "yes", ANTHROPIC_AUTH_TOKEN: "sk-old-00001111" }, permissions: { allow: ["Bash(ls)"] } };
 function mockMerge(t, p) { const o = Object.assign({}, t); for (const k of Object.keys(p)) { if (p[k] === null) delete o[k]; else if (typeof p[k] === "object" && !Array.isArray(p[k]) && typeof o[k] === "object") o[k] = mockMerge(o[k], p[k]); else o[k] = p[k]; } return o; }
@@ -102,6 +175,39 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     }
     return { id: args.id, name: args.id, ok: true, error: null, files, details, warnings: ov.files.length ? ["当前使用「自定义写入」规则"] : [], hint: null };
   }
+  if (cmd === "inspect_tool_install") {
+    const appId = args.appId;
+    return { app_id: appId, name: (MOCK_TARGETS.find(t => t.id === appId) || {}).name || appId, editions: mockInspectEditions(appId) };
+  }
+  if (cmd === "start_tool_install") {
+    const ed = mockInspectEditions(args.appId).find(e => e.id === args.editionId) || { label: args.editionId };
+    const verPair = (MOCK_LATEST_MAP[args.appId] || {})[args.editionId] || ["", "1.0.0"];
+    MOCK_TASK_SEQ += 1;
+    const t = {
+      task_id: "mock-task-" + MOCK_TASK_SEQ, app_id: args.appId, edition_id: args.editionId,
+      edition_label: ed.label, mode: args.mode || "install", status: "running", stage: "准备安装环境", percent: 2,
+      downloaded_bytes: 0, total_bytes: ed.large_download ? 850000000 : 48000000,
+      logs: ["开始安装 " + args.appId + "（" + ed.label + "）", "目标目录：" + (args.dir || "Windows 系统应用目录")],
+      error: null, version_before: verPair[0] || "", version_after: "",
+      install_dir: args.dir || "Windows 系统应用目录", started_at: Date.now(), finished_at: null, _ticks: 0
+    };
+    MOCK_TOOL_TASKS.push(t);
+    return Object.assign({}, t);
+  }
+  if (cmd === "get_tool_task") {
+    mockAdvanceTasks();
+    const t = MOCK_TOOL_TASKS.find(x => x.task_id === args.taskId);
+    return t ? JSON.parse(JSON.stringify(t)) : null;
+  }
+  if (cmd === "list_tool_tasks") {
+    mockAdvanceTasks();
+    return JSON.parse(JSON.stringify(MOCK_TOOL_TASKS.filter(t => t.status === "running" || Date.now() - t.finished_at < 900000).slice(-20)));
+  }
+  if (cmd === "pick_install_dir") {
+    window.__pickedDirs = window.__pickedDirs || [];
+    window.__pickedDirs.push(args.defaultDir);
+    return window.__mockPickedPath !== undefined ? window.__mockPickedPath : "D:\\CustomTools\\PickedApp";
+  }
   if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect" };
   if (cmd === "detect_targets") return MOCK_TARGETS;
   if (cmd === "site_login") return { ok: true, access_token: "tok", notice: null,
@@ -140,6 +246,10 @@ window.addEventListener("load", () => {
       setVal("#key", "sk-evanone-demo-key-00009f2c");
       document.querySelector("#fetchModelsBtn").click();
       setTimeout(() => document.querySelector("#previewBtn").click(), 400);
+    } else if (AUTO === "install") {
+      document.querySelector('.nav-item[data-nav="targets"]').click();
+      document.querySelector('#targetFilter button[data-filter="all"]').click();
+      setTimeout(() => document.querySelector('#targets .target[data-id="codex"] .t-install').click(), 350);
     }
   }, 400);
 });
@@ -170,3 +280,4 @@ if __name__ == "__main__":
     build("preview-home.html", "home")
     build("preview-account.html", "account")
     build("preview-modal.html", "modal")
+    build("preview-install.html", "install")

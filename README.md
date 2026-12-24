@@ -36,6 +36,21 @@
 - **实时写入预览**：编辑后自动在右侧生成预览（也可点「刷新预览」），展示写入前/后切换、完整合并后的文件内容（Key 自动打码）与字段级变更表；JSON/TOML/YAML 语法错误或未选择合法路径时显示具体报错并阻止保存，避免写入损坏配置。
 - **与导入/备份/回滚完全打通**：规则保存在本机 `settings.json` 的 `target_overrides`；全局「预览并导入」与「确认写入」自动应用已启用的自定义规则，同样走原子写、自动备份事务与「导入记录」一键回滚。卡片会显示「自定义」徽标，可随时在弹窗左下角「恢复默认适配器」。
 
+
+### 2.6 一键安装与无感更新（Desktop / CLI 区分 + 自定义目录）
+- **卡片入口**：每张目标卡片新增「安装」按钮；已安装的应用额外提供主色「更新」按钮（已装 CLI 还想装桌面版时也可继续点「安装」选择其它端）。点击按钮不会切换卡片勾选状态，也不受「尚未填写 Key」限制。
+- **区分版本形态**：当应用同时有 CLI 与 Desktop（Codex、CodeBuddy、Antigravity、Kimi Code 等），或存在国际/国内双 CLI（Qoder）时，弹窗会列出每个版本形态（带 `CLI` / `桌面版` 徽标）、本机已装版本、最新版本与「有新版本」标记；已安装项默认预填检测到的实际安装位置，方便原地覆盖更新。独立成卡的产品（Claude Code CLI 与 Claude 桌面版）各自在自己卡片内安装/更新。
+- **自定义安装目录与浏览选择**：支持直接输入绝对路径（支持 `~`、`%LOCALAPPDATA%`、中文与空格）或点「浏览…」弹出系统文件夹选择窗口；MSIX 应用（Claude 桌面版、Codex 桌面版）由 Windows 统一托管到系统目录，界面会明确说明不支持自定义路径。
+- **默认最新版 + 全程无感静默**：默认解析并安装各官方源最新稳定版，全程隐藏窗口/静默参数执行，不弹安装向导：
+  - 原生二进制直装（免 Node、支持任意目录、SHA256/SHA512 校验）：Claude Code、Codex CLI、OpenCode、Kimi Code CLI、Antigravity CLI；
+  - 官方脚本静默模式：MCode（`MCODE_INSTALL_DIR` + npmmirror 选项）、Hermes（`install.ps1 -NonInteractive -NoGatewayService -SkipBrowser`，不装后台常驻服务与浏览器）、OMP（`install.ps1 -Binary`）；
+  - npm 官方包（内置便携 Node 22 LTS 兜底，无需用户本机预装 Node）：Gemini CLI、OpenClaw、DSH、Copilot CLI、Pi、Grok Build、CodeBuddy CLI、Qoder CLI 国际/国内版；优先 `registry.npmjs.org` 与勾选后的 `registry.npmmirror.com` 双向自动回退重试；
+  - Desktop 桌面版：winget 官方清单元数据解析直链（本机无 `winget.exe` 也可安装，HTML 目录 + raw YAML 解析，不受 GitHub API 匿名限流影响）+ NSIS `/S /currentuser /D=`、Inno `/VERYSILENT`、MSIX `Add-AppxPackage -ForceApplicationShutdown`；CC Switch 使用官方便携 ZIP 原地覆盖；Antigravity / ZCode 从官方下载页实时解析最新安装包。
+- **国内镜像加速开关**：弹窗内可勾选镜像加速（npm 与便携 Node 优先 npmmirror），官方源失败时也会自动回退重试；下载与执行自动继承 Windows 系统代理（无需手动配置环境变量）。
+- **后台任务与进度体验**：安装任务在 Rust 后台线程执行，弹窗实时显示进度条、下载体积与滚动日志；关闭弹窗不会中断任务，卡片上显示安装中状态并可随时「查看进度」。完成后自动重新探测并勾选该应用（可直接点「立即去导入配置」），失败给出错误原因与日志尾部并支持「返回修改 / 重试」。
+- **安装记录持久化**：独立记录在应用数据目录 `tool_installs.json`（与 `settings.json` 分离，前端保存设置不会覆盖），用于自定义目录的后续识别与原地更新。
+- **兼容性提示**：Kimi Code 桌面版 / Qoder IDE 桌面版安装弹窗内会注明「本工具的配置写入面向 CLI 配置文件」，避免误以为 IDE 桌面端配置路径与 CLI 相同。
+
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
 本机已支持 **20 个**：
@@ -88,6 +103,7 @@ evanone-connect/
 │  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
+│  │  ├─ toolmgr/           一键安装/更新模块（mod.rs 任务调度与命令、plans.rs 各渠道静默安装器、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
 │  │  ├─ adapters/         mod.rs（注册表/探测） + 20 个客户端适配器（见上表）
 │  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
@@ -110,7 +126,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.5.1_x64-setup.exe`（约 4 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.6.0_x64-setup.exe`（currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

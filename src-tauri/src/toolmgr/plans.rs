@@ -1,0 +1,1362 @@
+//! 各应用 CLI / Desktop 安装计划、版本查询、本机探测与静默执行实现。
+use super::runtime::*;
+use serde_json::Value;
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/* ------------------------------ 方法定义 ------------------------------ */
+
+#[derive(Clone, Debug)]
+pub enum MethodKind {
+    ClaudeNative,
+    CodexZip,
+    OpencodeZip,
+    KimiExe,
+    AgyCli,
+    Npm { pkg: &'static str, bin: &'static str, extra: &'static [&'static str] },
+    McodeScript,
+    HermesScript,
+    OmpScript,
+    WingetMsix { pkg_id: &'static str },
+    WingetNsis { pkg_id: &'static str },
+    WingetInno { pkg_id: &'static str },
+    AntigravityDesktop,
+    ZcodeDesktop,
+    CcswitchZip,
+}
+
+#[derive(Clone, Debug)]
+pub struct EditionSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub kind: &'static str, // "cli" | "desktop"
+    pub method: MethodKind,
+    pub method_label: &'static str,
+    pub supports_custom_dir: bool,
+    pub bin_name: &'static str,    // 用于探测/加入 PATH 的可执行名（不含扩展名）
+    pub bin_subdir: &'static str,  // 相对于安装根目录的子目录（如 Hermes 的 "bin"）
+    pub large_download: bool,
+    pub note: &'static str,
+}
+
+#[cfg(test)]
+pub const APP_IDS: &[&str] = &[
+    "claude_code", "claude_desktop", "codex", "opencode", "ccswitch", "gemini_cli", "workbuddy",
+    "codebuddy", "openclaw", "hermes", "pi", "kimi", "zcode", "qoder", "grok_build", "dsh", "agy",
+    "omp", "mcode", "copilot_cli",
+];
+
+pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
+    let np = |pkg, bin, extra: &'static [&'static str]| MethodKind::Npm { pkg, bin, extra };
+    let e = |id, label, kind, method: MethodKind, method_label, supports_custom_dir, bin_name, bin_subdir, large_download, note| EditionSpec {
+        id, label, kind, method, method_label, supports_custom_dir, bin_name, bin_subdir, large_download, note,
+    };
+    match app_id {
+        "claude_code" => vec![e("cli", "Claude Code CLI", "cli", MethodKind::ClaudeNative, "官方原生二进制（免 Node）", true, "claude", "", false, "直接下载官方 claude.exe，写入目录并加入用户 PATH。")],
+        "claude_desktop" => vec![e("desktop", "Claude 桌面版", "desktop", MethodKind::WingetMsix { pkg_id: "Anthropic.Claude" }, "官方 MSIX 包", false, "", "", false, "MSIX 由 Windows 统一安装到系统应用目录，不支持自定义安装目录。")],
+        "codex" => vec![
+            e("cli", "Codex CLI（命令行）", "cli", MethodKind::CodexZip, "官方 GitHub 二进制包（免 Node）", true, "codex", "", false, "下载官方 codex.exe 压缩包并解压到所选目录，自动校验并加入 PATH。"),
+            e("desktop", "Codex 桌面版（ChatGPT 应用）", "desktop", MethodKind::WingetMsix { pkg_id: "OpenAI.ChatGPT" }, "官方 MSIX 包", false, "", "", true, "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。"),
+        ],
+        "opencode" => vec![e("cli", "OpenCode CLI", "cli", MethodKind::OpencodeZip, "官方二进制压缩包（免 Node）", true, "opencode", "", false, "默认安装官方稳定 1.x 最新版，解压 opencode.exe 到所选目录。")],
+        "ccswitch" => vec![e("desktop", "CC Switch 桌面版", "desktop", MethodKind::CcswitchZip, "官方便携版 ZIP（原地覆盖更新）", true, "cc-switch", "", false, "便携版直接解压覆盖到目标目录，保留原有配置与数据。")],
+        "gemini_cli" => vec![e("cli", "Gemini CLI", "cli", np("@google/gemini-cli", "gemini", &[]), "官方 npm 包", true, "gemini", "", false, "通过 npm 全局安装到所选目录；若电脑未装 Node，会自动准备内置便携 Node 22。")],
+        "workbuddy" => vec![e("desktop", "WorkBuddy 桌面版", "desktop", MethodKind::WingetNsis { pkg_id: "Tencent.WorkBuddy" }, "官方 NSIS 安装包", true, "", "", false, "NSIS 静默安装（/S），支持自定义目录。若正在运行 WorkBuddy 请先关闭。")],
+        "codebuddy" => vec![
+            e("cli", "CodeBuddy CLI（命令行）", "cli", np("@tencent-ai/codebuddy-code", "codebuddy", &["--ignore-scripts=false", "--include=optional"]), "官方 npm 包（内置 Node 兜底）", true, "codebuddy", "", false, "安装 CodeBuddy Code 命令行（codebuddy / cbc），写入所选目录并加入 PATH。"),
+            e("desktop", "CodeBuddy 桌面 IDE", "desktop", MethodKind::WingetInno { pkg_id: "Tencent.CodeBuddy" }, "官方 Inno 安装包", true, "", "", false, "Inno 完全静默安装（/VERYSILENT），支持自定义目录。"),
+        ],
+        "openclaw" => vec![e("cli", "OpenClaw CLI", "cli", np("openclaw", "openclaw", &["--ignore-scripts=false"]), "官方 npm 包", true, "openclaw", "", false, "npm 包体积较大且含原生依赖，安装时间可能较长。")],
+        "hermes" => vec![e("cli", "Hermes Agent CLI", "cli", MethodKind::HermesScript, "官方安装脚本（静默参数）", true, "hermes", "bin", false, "使用官方 install.ps1，跳过浏览器与后台常驻服务，静默完成安装。")],
+        "pi" => vec![e("cli", "Pi Coding Agent CLI", "cli", np("@earendil-works/pi-coding-agent", "pi", &["--ignore-scripts"]), "官方 npm 包", true, "pi", "", false, "通过 npm 安装到所选目录，自动加入用户 PATH。")],
+        "kimi" => vec![
+            e("cli", "Kimi Code CLI（命令行）", "cli", MethodKind::KimiExe, "官方原生二进制（免 Node）", true, "kimi", "", false, "下载官方 kimi-code Windows 二进制并校验 SHA256，生成 kimi.exe。"),
+            e("desktop", "Kimi Code 桌面版", "desktop", MethodKind::WingetNsis { pkg_id: "MoonshotAI.KimiCodeDesktop" }, "官方 NSIS 安装包", true, "", "", false, "Kimi Code 桌面 IDE（NSIS 静默安装）。注：本工具的配置写入主要面向 CLI 的 ~/.kimi-code/config.toml。"),
+        ],
+        "zcode" => vec![e("desktop", "ZCode 桌面版", "desktop", MethodKind::ZcodeDesktop, "官方 NSIS 安装包", true, "", "", false, "从 Z.ai 官方安装页解析最新桌面安装包并静默安装。")],
+        "qoder" => vec![
+            e("cli", "Qoder CLI 国际版", "cli", np("@qoder-ai/qodercli", "qodercli", &[]), "官方 npm 包", true, "qodercli", "", false, "国际版命令行（qodercli / qoder），读取 ~/.qoder 配置。"),
+            e("cli_cn", "Qoder CLI 国内版", "cli", np("@qodercn-ai/qoderclicn", "qoderclicn", &[]), "官方 npm 包", true, "qoderclicn", "", false, "国内版命令行（qoderclicn / qodercn），读取 ~/.qoder-cn 配置。"),
+            e("desktop", "Qoder IDE 桌面版", "desktop", MethodKind::WingetInno { pkg_id: "Alibaba.QoderIDE" }, "官方 Inno 安装包", true, "", "", false, "Qoder IDE 图形桌面端（Inno 静默安装）。注：本工具的配置写入面向 Qoder CLI 的 settings.json。"),
+        ],
+        "grok_build" => vec![e("cli", "Grok Build CLI", "cli", np("@xai-official/grok", "grok", &["--ignore-scripts=false", "--include=optional", "--allow-scripts=@xai-official/grok"]), "官方 npm 包", true, "grok", "", false, "通过 npm 官方包安装，自动拉取 Windows 预编译二进制。")],
+        "dsh" => vec![e("cli", "DeepSeek DSH CLI", "cli", np("@deepseek-ai/dsh", "dsh", &["--engine-strict", "--ignore-scripts=false", "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"]), "官方 npm 包", true, "dsh", "", false, "通过 npm 安装并允许必要原生模块构建脚本运行。")],
+        "agy" => vec![
+            e("cli", "Antigravity CLI（命令行）", "cli", MethodKind::AgyCli, "官方原生二进制（SHA512 校验）", true, "agy", "", false, "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512，写入所选目录。"),
+            e("desktop", "Antigravity 桌面版", "desktop", MethodKind::AntigravityDesktop, "官方 NSIS 安装包", true, "", "", true, "Antigravity 桌面 IDE（安装包较大），NSIS 静默安装并支持自定义目录。"),
+        ],
+        "omp" => vec![e("cli", "OMP Coding Agent CLI", "cli", MethodKind::OmpScript, "官方预编译二进制脚本", true, "omp", "", false, "官方 install.ps1 -Binary 模式，自带签名校验，输出 omp.exe 到所选目录。")],
+        "mcode" => vec![e("cli", "MiniMax MCode CLI", "cli", MethodKind::McodeScript, "官方安装脚本（自带运行时）", true, "mcode", "", false, "官方脚本自动准备运行时并生成 mcode.cmd，重跑即为原地更新。")],
+        "copilot_cli" => vec![e("cli", "GitHub Copilot CLI", "cli", np("@github/copilot", "copilot", &["--ignore-scripts=false", "--include=optional"]), "官方 npm 包", true, "copilot", "", false, "通过 npm 安装到所选目录（若与旧版 gh copilot 冲突请注意命令优先级）。")],
+        _ => vec![],
+    }
+}
+
+pub fn find_edition(app_id: &str, edition_id: &str) -> Option<EditionSpec> {
+    editions_for(app_id).into_iter().find(|e| e.id == edition_id)
+}
+
+/* ------------------------------ 路径工具 ------------------------------ */
+
+pub fn expand_dir_path(input: &str, home: &Path) -> Result<PathBuf, String> {
+    let mut s = input.trim().trim_matches('"').trim_matches('\'').to_string();
+    if s.is_empty() {
+        return Err("安装目录不能为空".into());
+    }
+    if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
+        s = format!("{}{}", home.display(), &s[1..]);
+    }
+    let envs = [
+        ("%LOCALAPPDATA%", std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData/Local"))),
+        ("%APPDATA%", std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData/Roaming"))),
+        ("%USERPROFILE%", home.to_path_buf()),
+    ];
+    for (token, val) in envs {
+        loop {
+            let upper = s.to_ascii_uppercase();
+            let Some(pos) = upper.find(token) else { break };
+            s = format!("{}{}{}", &s[..pos], val.display(), &s[pos + token.len()..]);
+        }
+    }
+    if s.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*')) {
+        return Err("安装目录包含非法字符".into());
+    }
+    let p = PathBuf::from(&s);
+    if !p.is_absolute() {
+        return Err(format!("请输入绝对路径（例如 D:\\Tools\\xxx），当前为：{s}"));
+    }
+    Ok(p)
+}
+
+pub fn local_appdata(home: &Path) -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData/Local"))
+}
+
+pub fn default_dir_for(home: &Path, app_id: &str, ed: &EditionSpec) -> PathBuf {
+    let local = local_appdata(home);
+    let la_prog = local.join("Programs");
+    match (&ed.method, app_id, ed.id) {
+        (MethodKind::ClaudeNative, _, _) => home.join(".local/bin"),
+        (MethodKind::CodexZip, _, _) => la_prog.join("OpenAI/Codex/bin"),
+        (MethodKind::OpencodeZip, _, _) => home.join(".opencode/bin"),
+        (MethodKind::KimiExe, _, _) => home.join(".kimi-code/bin"),
+        (MethodKind::AgyCli, _, _) => local.join("agy/bin"),
+        (MethodKind::McodeScript, _, _) => home.join(".minimax-code"),
+        (MethodKind::HermesScript, _, _) => local.join("hermes"),
+        (MethodKind::OmpScript, _, _) => local.join("omp"),
+        (MethodKind::Npm { .. }, _, _) => {
+            let name = match ed.id {
+                "cli_cn" => "Qoder CN CLI",
+                _ => match app_id {
+                    "gemini_cli" => "Gemini CLI",
+                    "codebuddy" => "CodeBuddy CLI",
+                    "openclaw" => "OpenClaw",
+                    "pi" => "Pi CLI",
+                    "grok_build" => "Grok Build CLI",
+                    "dsh" => "DSH CLI",
+                    "copilot_cli" => "Copilot CLI",
+                    "qoder" => "Qoder CLI",
+                    _ => ed.label,
+                },
+            };
+            la_prog.join(name)
+        }
+        (MethodKind::CcswitchZip, _, _) => la_prog.join("CC Switch"),
+        (MethodKind::AntigravityDesktop, _, _) => la_prog.join("antigravity"),
+        (MethodKind::ZcodeDesktop, _, _) => la_prog.join("ZCode"),
+        (MethodKind::WingetMsix { .. }, _, _) => PathBuf::from(""),
+        _ => la_prog.join(ed.label.replace(' ', "")),
+    }
+}
+
+/// 在安装根目录查找可执行文件（支持 .exe/.cmd/.bat/.ps1/无扩展名）。
+pub fn find_bin_in_dir(dir: &Path, bin_subdir: &str, bin_name: &str) -> Option<PathBuf> {
+    if bin_name.is_empty() {
+        return None;
+    }
+    let base = if bin_subdir.is_empty() { dir.to_path_buf() } else { dir.join(bin_subdir) };
+    for name in [format!("{bin_name}.exe"), format!("{bin_name}.cmd"), format!("{bin_name}.bat"), format!("{bin_name}.ps1"), bin_name.to_string()] {
+        let p = base.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn find_bin_on_path(bin_name: &str, home: &Path) -> Option<PathBuf> {
+    if bin_name.is_empty() {
+        return None;
+    }
+    let path_os = std::env::var_os("PATH").unwrap_or_default();
+    let eff = current_effective_path(home);
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path_os).collect();
+    for d in eff.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if !dirs.iter().any(|x| x.to_string_lossy().eq_ignore_ascii_case(d)) {
+            dirs.push(PathBuf::from(d));
+        }
+    }
+    for d in dirs {
+        for ext in ["exe", "cmd", "bat"] {
+            let p = d.join(format!("{bin_name}.{ext}"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// 从找到的可执行文件路径反推用户意义上的「安装目录」。
+fn install_root_from_bin(bin: &Path, bin_subdir: &str) -> PathBuf {
+    let parent = bin.parent().unwrap_or_else(|| Path::new(""));
+    if !bin_subdir.is_empty() && parent.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case(bin_subdir)).unwrap_or(false) {
+        return parent.parent().unwrap_or(parent).to_path_buf();
+    }
+    parent.to_path_buf()
+}
+
+/* ------------------------------ 版本比较 ------------------------------ */
+
+pub fn extract_version_token(s: &str) -> Option<String> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].1.is_ascii_digit() {
+            let start = chars[i].0;
+            let mut end = chars[i].0 + 1;
+            let mut dots = 0;
+            let mut j = i + 1;
+            while j < chars.len() {
+                let c = chars[j].1;
+                if c.is_ascii_digit() {
+                    end = chars[j].0 + 1;
+                    j += 1;
+                } else if c == '.' && j + 1 < chars.len() && chars[j + 1].1.is_ascii_digit() {
+                    dots += 1;
+                    end = chars[j].0 + 1;
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            if dots >= 1 {
+                // 可选的预发布后缀（-beta.1 等，不拼入比较段时也可保留）
+                let mut full_end = end;
+                if j < chars.len() && chars[j].1 == '-' {
+                    let mut k = j + 1;
+                    let mut pre_end = end;
+                    while k < chars.len() && (chars[k].1.is_ascii_alphanumeric() || chars[k].1 == '.' || chars[k].1 == '-') {
+                        pre_end = chars[k].0 + chars[k].1.len_utf8();
+                        k += 1;
+                    }
+                    full_end = pre_end;
+                }
+                return Some(s[start..full_end].to_string());
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn version_parts(v: &str) -> (Vec<u64>, String) {
+    let core = v.trim().trim_start_matches(['v', 'V']);
+    let (num_part, pre) = match core.split_once('-') {
+        Some((a, b)) => (a, b.to_string()),
+        None => (core, String::new()),
+    };
+    let nums = num_part.split('.').map(|seg| seg.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    (nums, pre)
+}
+
+pub fn version_cmp(a: &str, b: &str) -> Ordering {
+    let (mut na, pa) = version_parts(a);
+    let (mut nb, pb) = version_parts(b);
+    let len = na.len().max(nb.len());
+    na.resize(len, 0);
+    nb.resize(len, 0);
+    for (x, y) in na.iter().zip(nb.iter()) {
+        match x.cmp(y) {
+            Ordering::Equal => continue,
+            other => return other,
+        }
+    }
+    match (pa.is_empty(), pb.is_empty()) {
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        _ => pa.cmp(&pb),
+    }
+}
+
+pub fn is_remote_newer(local: &str, remote: &str, is_msix: bool) -> bool {
+    if local.trim().is_empty() || remote.trim().is_empty() {
+        return false;
+    }
+    if is_msix {
+        // 不同来源 MSIX 包编号体系可能不同（如 1.18xxx vs 19.x），只在主版本一致时提示
+        let la = version_parts(local).0.first().copied().unwrap_or(0);
+        let rb = version_parts(remote).0.first().copied().unwrap_or(0);
+        if la != rb || la == 0 {
+            return false;
+        }
+    }
+    version_cmp(local, remote) == Ordering::Less
+}
+
+/* ------------------------------ Winget 元数据（免 winget CLI / 免 API 配额） ------------------------------ */
+
+pub struct WingetInstaller {
+    pub version: String,
+    pub url: String,
+    pub sha256: String,
+    pub scope: String,
+}
+
+pub fn winget_dir_for(pkg_id: &str) -> String {
+    let parts: Vec<&str> = pkg_id.split('.').collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let first = parts[0].chars().next().unwrap_or('a').to_ascii_lowercase();
+    format!("{}/{}", first, parts.join("/"))
+}
+
+pub fn max_semver<I: IntoIterator<Item = String>>(items: I) -> Option<String> {
+    items
+        .into_iter()
+        .filter(|s| {
+            let p: Vec<&str> = s.trim().split('.').collect();
+            p.len() >= 2 && p[0].chars().all(|c| c.is_ascii_digit()) && !p[0].is_empty()
+        })
+        .max_by(|a, b| version_cmp(a, b))
+}
+
+pub fn winget_latest_version(pkg_id: &str) -> Result<String, String> {
+    let dir = winget_dir_for(pkg_id);
+    let html = get_text(&format!("https://github.com/microsoft/winget-pkgs/tree/master/manifests/{dir}"), 20)
+        .map_err(|e| format!("获取 {pkg_id} 版本列表失败：{e}"))?;
+    let names: Vec<String> = html
+        .split("\"name\":\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next().map(|s| s.to_string()))
+        .collect();
+    max_semver(names).ok_or_else(|| format!("未能在 winget 清单目录中找到 {pkg_id} 的版本号"))
+}
+
+fn yaml_str(v: &serde_yaml::Value, key: &str) -> Option<String> {
+    let val = v.get(key)?;
+    match val {
+        serde_yaml::Value::String(s) => Some(s.trim().to_string()),
+        serde_yaml::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+pub fn parse_winget_installer_yaml(yaml_text: &str, want_type: &str) -> Result<(String, Vec<serde_yaml::Value>), String> {
+    let doc: serde_yaml::Value = serde_yaml::from_str(yaml_text).map_err(|e| format!("解析安装清单 YAML 失败：{e}"))?;
+    let ver = yaml_str(&doc, "PackageVersion").ok_or("安装清单缺少 PackageVersion")?;
+    let list = doc.get("Installers").and_then(|x| x.as_sequence()).ok_or("安装清单缺少 Installers")?;
+    let matched: Vec<serde_yaml::Value> = list
+        .iter()
+        .filter(|it| yaml_str(it, "InstallerType").map(|t| t.eq_ignore_ascii_case(want_type)).unwrap_or(false))
+        .cloned()
+        .collect();
+    Ok((ver, matched))
+}
+
+pub fn winget_installer(pkg_id: &str, want_type: &str) -> Result<WingetInstaller, String> {
+    let dir = winget_dir_for(pkg_id);
+    let ver = winget_latest_version(pkg_id)?;
+    let raw_base = format!("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/{dir}/{ver}/{pkg_id}.installer.yaml");
+    let text = get_text(&raw_base, 25).map_err(|e| format!("下载 {pkg_id} {ver} 安装清单失败：{e}"))?;
+    let (pkg_ver, candidates) = parse_winget_installer_yaml(&text, want_type)?;
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    // 优先 user scope，再任意非 machine 明确要求的 scope
+    let pick = |require_user: bool| -> Option<serde_yaml::Value> {
+        candidates
+            .iter()
+            .filter(|it| {
+                let a_ok = yaml_str(it, "Architecture").map(|a| a.eq_ignore_ascii_case(arch) || a == "neutral").unwrap_or(true);
+                let s_ok = if require_user {
+                    yaml_str(it, "Scope").map(|s| s.eq_ignore_ascii_case("user")).unwrap_or(want_type == "msix")
+                } else {
+                    true
+                };
+                a_ok && s_ok
+            })
+            .max_by_key(|it| yaml_str(it, "Scope").map(|s| if s.eq_ignore_ascii_case("user") { 2 } else { 1 }).unwrap_or(1))
+            .cloned()
+    };
+    let chosen = pick(true).or_else(|| pick(false)).ok_or_else(|| format!("安装清单中没有匹配 {arch} 的 {want_type} 安装包"))?;
+    let url = yaml_str(&chosen, "InstallerUrl").ok_or("安装清单缺少 InstallerUrl")?;
+    let sha256 = yaml_str(&chosen, "InstallerSha256").unwrap_or_default();
+    let scope = yaml_str(&chosen, "Scope").unwrap_or_default();
+    Ok(WingetInstaller { version: pkg_ver, url, sha256, scope })
+}
+
+/* ------------------------------ 最新版本获取 ------------------------------ */
+
+pub fn fetch_npm_latest(pkg: &str, prefer_mirror: bool) -> Result<String, String> {
+    let enc = pkg.replace('/', "%2f");
+    let official = format!("https://registry.npmjs.org/{enc}/latest");
+    let mirror = format!("https://registry.npmmirror.com/{enc}/latest");
+    let urls = if prefer_mirror { [mirror, official] } else { [official, mirror] };
+    let mut last = String::new();
+    for u in urls {
+        match get_text(&u, 15).and_then(|t| {
+            serde_json::from_str::<Value>(&t)
+                .ok()
+                .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .ok_or_else(|| "npm 响应缺少 version 字段".to_string())
+        }) {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err(format!("查询 {pkg} 最新版本失败：{last}"))
+}
+
+pub fn fetch_latest_version(_home: &Path, app_id: &str, ed: &EditionSpec, mirror: bool) -> Result<Option<String>, String> {
+    match &ed.method {
+        MethodKind::ClaudeNative => Ok(Some(get_text("https://downloads.claude.ai/claude-code-releases/latest", 15)?.trim().to_string())),
+        MethodKind::CodexZip => Ok(Some(fetch_npm_latest("@openai/codex", mirror)?)),
+        MethodKind::OpencodeZip => Ok(Some(fetch_npm_latest("opencode-ai", mirror)?)),
+        MethodKind::KimiExe => Ok(Some(get_text("https://code.kimi.com/kimi-code/latest", 15)?.trim().to_string())),
+        MethodKind::AgyCli => {
+            let txt = get_text("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json", 20)?;
+            let v: Value = serde_json::from_str(&txt).map_err(|e| format!("解析 Agy manifest 失败：{e}"))?;
+            Ok(v.get("version").and_then(|x| x.as_str()).map(|s| s.to_string()))
+        }
+        MethodKind::Npm { pkg, .. } => Ok(Some(fetch_npm_latest(pkg, mirror)?)),
+        MethodKind::McodeScript => Ok(fetch_npm_latest("@minimax-ai/code", mirror).ok()),
+        MethodKind::HermesScript => {
+            let txt = get_text("https://pypi.org/pypi/hermes-agent/json", 15)?;
+            let v: Value = serde_json::from_str(&txt).map_err(|e| format!("解析 PyPI 响应失败：{e}"))?;
+            Ok(v.get("info").and_then(|i| i.get("version")).and_then(|x| x.as_str()).map(|s| s.to_string()))
+        }
+        MethodKind::OmpScript => Ok(None), // 官方脚本自动取最新，脚本本身执行版本校验
+        MethodKind::WingetMsix { pkg_id } | MethodKind::WingetNsis { pkg_id } | MethodKind::WingetInno { pkg_id } => {
+            let _ = app_id;
+            Ok(Some(winget_latest_version(pkg_id)?))
+        }
+        MethodKind::AntigravityDesktop => {
+            let html = get_text("https://antigravity.google/download", 20)?;
+            let (ver, _) = antigravity_desktop_link(&html)?;
+            Ok(Some(ver))
+        }
+        MethodKind::ZcodeDesktop => {
+            let html = get_text("https://zcode.z.ai/cn/docs/install", 20)?;
+            let (ver, _) = zcode_desktop_link(&html)?;
+            Ok(Some(ver))
+        }
+        MethodKind::CcswitchZip => {
+            let txt = get_text("https://github.com/farion1231/cc-switch/releases/latest/download/latest.json", 20)?;
+            let v: Value = serde_json::from_str(&txt).map_err(|e| format!("解析 CC Switch 更新信息失败：{e}"))?;
+            Ok(v.get("version").and_then(|x| x.as_str()).map(|s| s.trim_start_matches('v').to_string()))
+        }
+    }
+}
+
+fn extract_urls_with(html: &str, needle: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(pos) = html[start..].find("https://") {
+        let abs = start + pos;
+        let tail = &html[abs..];
+        let end = tail
+            .find(|c: char| matches!(c, '"' | '\'' | ' ' | '\n' | '\r' | '\t' | '<' | '>' | '\\' | ')'))
+            .unwrap_or(tail.len());
+        let u = &tail[..end];
+        if u.contains(needle) && !out.iter().any(|x| x == u) {
+            out.push(u.to_string());
+        }
+        start = abs + end.max(8);
+    }
+    out
+}
+
+pub fn antigravity_desktop_link(html: &str) -> Result<(String, String), String> {
+    let urls = extract_urls_with(html, "/antigravity-hub/");
+    let best = urls
+        .into_iter()
+        .filter(|u| u.contains("/windows-x64/Antigravity-x64.exe"))
+        .max_by(|a, b| {
+            let va = a.split("/antigravity-hub/").nth(1).and_then(|s| s.split('/').next()).unwrap_or("");
+            let vb = b.split("/antigravity-hub/").nth(1).and_then(|s| s.split('/').next()).unwrap_or("");
+            version_cmp(va, vb)
+        });
+    match best {
+        Some(u) => {
+            let build = u.split("/antigravity-hub/").nth(1).and_then(|s| s.split('/').next()).unwrap_or("").to_string();
+            Ok((build, u))
+        }
+        None => Err("未能在 Antigravity 官方下载页找到 Windows x64 安装包链接".into()),
+    }
+}
+
+pub fn zcode_desktop_link(html: &str) -> Result<(String, String), String> {
+    let urls = extract_urls_with(html, "/zcode/electron/releases/");
+    let best = urls
+        .into_iter()
+        .filter(|u| u.contains("/windows-x64/") && u.ends_with("-win-x64.exe"))
+        .max_by(|a, b| {
+            let va = a.split("/releases/").nth(1).and_then(|s| s.split('/').next()).unwrap_or("");
+            let vb = b.split("/releases/").nth(1).and_then(|s| s.split('/').next()).unwrap_or("");
+            version_cmp(va, vb)
+        });
+    match best {
+        Some(u) => {
+            let ver = u.split("/releases/").nth(1).and_then(|s| s.split('/').next()).unwrap_or("").to_string();
+            Ok((ver, u))
+        }
+        None => Err("未能在 ZCode 官方安装文档中找到 Windows 安装包链接".into()),
+    }
+}
+
+/* ------------------------------ 卸载注册表与 Appx 本机信息 ------------------------------ */
+
+#[derive(Clone, Debug)]
+pub struct RegApp {
+    pub display_name: String,
+    pub version: String,
+    pub install_location: String,
+    pub uninstall_string: String,
+    pub display_icon: String,
+}
+
+#[cfg(target_os = "windows")]
+pub fn read_uninstall_apps() -> Vec<RegApp> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
+    use winreg::RegKey;
+    let mut out = Vec::new();
+    for (hive, flag) in [(HKEY_CURRENT_USER, KEY_READ), (HKEY_LOCAL_MACHINE, KEY_READ), (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY)] {
+        let hk = RegKey::predef(hive);
+        if let Ok(key) = hk.open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", flag) {
+            for sub in key.enum_keys().flatten() {
+                if let Ok(sk) = key.open_subkey_with_flags(&sub, KEY_READ) {
+                    let get = |k: &str| -> String { sk.get_value::<String, _>(k).unwrap_or_default().trim().to_string() };
+                    let dn = get("DisplayName");
+                    if !dn.is_empty() {
+                        out.push(RegApp { display_name: dn, version: get("DisplayVersion"), install_location: get("InstallLocation"), uninstall_string: get("UninstallString"), display_icon: get("DisplayIcon") });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_uninstall_apps() -> Vec<RegApp> {
+    Vec::new()
+}
+
+/// 从卸载字符串 / 图标路径推导安装目录。
+pub fn dir_from_reg_entry(r: &RegApp) -> Option<PathBuf> {
+    let clean = |s: &str| -> String { s.trim().trim_matches('"').to_string() };
+    if !r.install_location.is_empty() {
+        let p = PathBuf::from(clean(&r.install_location));
+        if p.exists() || p.is_absolute() {
+            return Some(p);
+        }
+    }
+    let icon = clean(&r.display_icon);
+    if icon.to_ascii_lowercase().ends_with(".exe") {
+        let p = PathBuf::from(icon);
+        if p.is_file() {
+            return p.parent().map(|x| x.to_path_buf());
+        }
+    }
+    let us = clean(&r.uninstall_string);
+    if us.to_ascii_lowercase().contains(".exe") {
+        let exe_part = us.split(".exe").next().unwrap_or("").to_string() + ".exe";
+        let p = PathBuf::from(exe_part);
+        if p.is_absolute() && !p.to_string_lossy().to_ascii_lowercase().contains("msiexec") {
+            return p.parent().map(|x| x.to_path_buf());
+        }
+    }
+    None
+}
+
+/// 桌面应用在注册表卸载项中的匹配规则（返回 true 表示属于该桌面应用）。
+pub fn desktop_reg_matches(app_id: &str, display_name: &str, uninstall_string: &str) -> bool {
+    let dn = display_name.to_ascii_lowercase();
+    let us = uninstall_string.to_ascii_lowercase();
+    match app_id {
+        "workbuddy" => dn.starts_with("workbuddy ") || dn == "workbuddy",
+        "agy" => dn.contains("antigravity"),
+        "zcode" => dn.contains("zcode"),
+        "codebuddy" => (dn.starts_with("codebuddy") || us.contains("codebuddy")) && !dn.contains("cli") && !us.contains("codebuddy-cli"),
+        "qoder" => (dn.starts_with("qoder") || us.contains("qoder")) && !dn.contains("cli") && !us.contains("qodercli"),
+        "kimi" => dn.contains("kimi code") || dn.contains("kimicode") || us.contains("kimicode"),
+        _ => false,
+    }
+}
+
+/// 批量查询 MSIX Appx 包（一次 PowerShell 调用），返回 (Name, Version, InstallLocation)。
+pub fn query_appx_packages() -> Vec<(String, String, String)> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Get-AppxPackage | Where-Object { ($_.Name -eq 'AnthropicPBC.Claude' -or $_.Name -eq 'Claude' -or $_.Name -eq 'OpenAI.Codex' -or $_.Name -like '*ChatGPT*') } | Select-Object Name, Version, InstallLocation | ConvertTo-Json -Compress";
+        if let Ok((0, out)) = run_ps_snippet(script, Duration::from_secs(25)) {
+            for line in out.lines().rev() {
+                let t = line.trim();
+                if t.starts_with('{') || t.starts_with('[') {
+                    if let Ok(v) = serde_json::from_str::<Value>(t) {
+                        let arr = match v {
+                            Value::Array(a) => a,
+                            other => vec![other],
+                        };
+                        return arr
+                            .into_iter()
+                            .map(|it| {
+                                (
+                                    it.get("Name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    it.get("Version").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    it.get("InstallLocation").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                )
+                            })
+                            .collect();
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
+pub fn find_msix_local(app_id: &str, appx: &[(String, String, String)]) -> Option<(String, String)> {
+    let candidates: Vec<&(String, String, String)> = appx
+        .iter()
+        .filter(|(name, _, _)| match app_id {
+            "claude_desktop" => name == "AnthropicPBC.Claude" || name == "Claude",
+            "codex" => name == "OpenAI.Codex" || (name.to_ascii_lowercase().contains("chatgpt") && !name.contains("PrimaryRuntime")),
+            _ => false,
+        })
+        .collect();
+    // 优先 AnthropicPBC.Claude（与 winget Anthropic.Claude 同编号体系）
+    let chosen = candidates
+        .iter()
+        .find(|(name, _, _)| name == "AnthropicPBC.Claude")
+        .copied()
+        .or_else(|| candidates.into_iter().next())?;
+    Some((chosen.1.clone(), chosen.2.clone()))
+}
+
+/* ------------------------------ 本机已安装探测汇总 ------------------------------ */
+
+#[derive(Clone, Debug, Default)]
+pub struct LocalInstall {
+    pub installed: bool,
+    pub version: String,
+    pub install_dir: String,
+}
+
+pub struct DetectCache {
+    reg_apps: Vec<RegApp>,
+    appx: Vec<(String, String, String)>,
+    file_version_cache: HashMap<String, String>,
+}
+
+impl DetectCache {
+    pub fn new() -> Self {
+        Self { reg_apps: read_uninstall_apps(), appx: query_appx_packages(), file_version_cache: HashMap::new() }
+    }
+
+    fn file_version(&mut self, exe: &Path) -> String {
+        let key = exe.to_string_lossy().to_string();
+        if let Some(v) = self.file_version_cache.get(&key) {
+            return v.clone();
+        }
+        let script = format!("(Get-Item -LiteralPath {}).VersionInfo.ProductVersion", ps_quote_single(&key));
+        let ver = run_ps_snippet(&script, Duration::from_secs(10))
+            .ok()
+            .and_then(|(c, out)| if c == 0 { extract_version_token(&out).or(Some(out.trim().to_string())) } else { None })
+            .unwrap_or_default();
+        self.file_version_cache.insert(key, ver.clone());
+        ver
+    }
+
+    pub fn detect_local(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf]) -> LocalInstall {
+        match &ed.method {
+            MethodKind::WingetMsix { .. } => {
+                if let Some((ver, loc)) = find_msix_local(app_id, &self.appx) {
+                    return LocalInstall { installed: true, version: ver, install_dir: loc };
+                }
+                return LocalInstall::default();
+            }
+            MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop => {
+                for r in &self.reg_apps {
+                    if desktop_reg_matches(app_id, &r.display_name, &r.uninstall_string) {
+                        let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                        return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
+                    }
+                }
+                // 兜底：默认目录下是否有对应安装痕迹（仅 NSIS/Inno 且有已知目录）
+                let _ = recorded_dirs;
+                return LocalInstall::default();
+            }
+            MethodKind::CcswitchZip => {
+                let mut candidates: Vec<PathBuf> = recorded_dirs.to_vec();
+                for r in &self.reg_apps {
+                    if r.display_name.eq_ignore_ascii_case("CC Switch") {
+                        if let Some(d) = dir_from_reg_entry(r) {
+                            if !candidates.iter().any(|x| x == &d) {
+                                candidates.push(d);
+                            }
+                        }
+                    }
+                }
+                candidates.push(default_dir_for(home, app_id, ed));
+                candidates.push(local_appdata(home).join("Programs/CC Switch"));
+                candidates.push(PathBuf::from("D:/CC Switch"));
+                for dir in candidates {
+                    let exe = dir.join("cc-switch.exe");
+                    if exe.is_file() {
+                        let ver = self.file_version(&exe);
+                        return LocalInstall { installed: true, version: ver, install_dir: dir.to_string_lossy().to_string() };
+                    }
+                }
+                // 若注册表里有 CC Switch（MSI 安装），也视为已安装，更新走便携覆盖到该目录
+                for r in &self.reg_apps {
+                    if r.display_name.eq_ignore_ascii_case("CC Switch") {
+                        let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                        return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
+                    }
+                }
+                return LocalInstall::default();
+            }
+            _ => {
+                // CLI：依次查记录目录、默认目录、PATH
+                let mut dirs: Vec<PathBuf> = recorded_dirs.to_vec();
+                let def_dir = default_dir_for(home, app_id, ed);
+                if !dirs.iter().any(|x| x == &def_dir) {
+                    dirs.push(def_dir);
+                }
+                let mut found_bin: Option<PathBuf> = None;
+                let mut found_root: Option<PathBuf> = None;
+                for d in &dirs {
+                    if let Some(b) = find_bin_in_dir(d, ed.bin_subdir, ed.bin_name) {
+                        found_root = Some(install_root_from_bin(&b, ed.bin_subdir));
+                        found_bin = Some(b);
+                        break;
+                    }
+                }
+                if found_bin.is_none() {
+                    if let Some(b) = find_bin_on_path(ed.bin_name, home) {
+                        found_root = Some(install_root_from_bin(&b, ed.bin_subdir));
+                        found_bin = Some(b);
+                    }
+                }
+                let Some(bin) = found_bin else { return LocalInstall::default() };
+                let root = found_root.unwrap_or_else(|| local_appdata(home));
+
+                // npm 包优先直接读 package.json（秒回、无需起子进程）
+                let mut version = String::new();
+                if let MethodKind::Npm { pkg, .. } = &ed.method {
+                    let pkg_json = root.join("node_modules").join(pkg).join("package.json");
+                    if let Ok(raw) = fs::read_to_string(&pkg_json) {
+                        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                            if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
+                                version = ver.to_string();
+                            }
+                        }
+                    }
+                }
+                if version.is_empty() {
+                    version = query_bin_version(&bin, home).unwrap_or_default();
+                }
+                LocalInstall {
+                    installed: true,
+                    version,
+                    install_dir: root.to_string_lossy().to_string(),
+                }
+            }
+        }
+    }
+}
+
+pub fn query_bin_version(bin: &Path, home: &Path) -> Option<String> {
+    let ext = bin.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let path_env = format!("{};{}", bin.parent().unwrap_or(home).display(), current_effective_path(home));
+    let envs = vec![("PATH".to_string(), path_env)];
+
+    // npm 的 .cmd 启动器优先提取内部 JS 入口，直接用 node.exe 运行（避开中间命令行解释器，兼容受限环境）
+    if ext == "cmd" || ext == "bat" {
+        if let Ok(shim) = fs::read_to_string(bin) {
+            if let Some(entry) = extract_npm_entry_from_shim(&shim) {
+                let candidate = bin.parent().unwrap_or(home).join(entry.replace('/', "\\"));
+                let entry_path = if candidate.is_file() { candidate } else { candidate };
+                if entry_path.is_file() {
+                    if let Some(node_bin) = find_bin_on_path("node", home) {
+                        if let Ok((code, out)) = run_process(&node_bin, &[entry_path.to_string_lossy().to_string(), "--version".to_string()], None, &envs, None, Duration::from_secs(15), &|_| {}) {
+                            if let Some(v) = first_version_line(&out, code) {
+                                return Some(v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let raw = format!("/d /s /c \"\"{}\" --version\"", bin.display());
+        if let Ok((code, out)) = run_process(&cmd_path(), &[], Some(&raw), &envs, None, Duration::from_secs(12), &|_| {}) {
+            return first_version_line(&out, code);
+        }
+        return None;
+    }
+
+    if let Ok((code, out)) = run_process(&bin.to_path_buf(), &["--version".to_string()], None, &envs, None, Duration::from_secs(12), &|_| {}) {
+        return first_version_line(&out, code);
+    }
+    None
+}
+
+fn first_version_line(out: &str, _code: i32) -> Option<String> {
+    for line in out.lines().take(8) {
+        if let Some(v) = extract_version_token(line) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// 从 npm 生成的 .cmd shim 文本中解析出 node_modules 下目标脚本相对路径。
+pub fn extract_npm_entry_from_shim(shim: &str) -> Option<String> {
+    let norm = shim.replace('\\', "/");
+    let pos = norm.find("node_modules/")?;
+    let tail = &norm[pos..];
+    for ext in [".mjs", ".cjs", ".js"] {
+        if let Some(end) = tail.find(ext) {
+            let rel = &tail[..end + ext.len()];
+            if !rel.contains('"') && !rel.contains('%') && !rel.contains(' ') {
+                return Some(rel.to_string());
+            }
+        }
+    }
+    None
+}
+
+/* ------------------------------ 便携 Node 运行时 ------------------------------ */
+
+pub fn managed_node_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("runtime/node")
+}
+
+/// 找到可用的 Node 安装目录（含 node.exe 与 npm-cli.js）。优先使用已可用的系统 Node；否则下载内置便携 Node 22 LTS。
+pub fn ensure_node_runtime(
+    data_dir: &Path,
+    home: &Path,
+    mirror: bool,
+    log: &dyn Fn(&str),
+    progress: &dyn Fn(u64, Option<u64>),
+) -> Result<PathBuf, String> {
+    let has_usable_node = |dir: &Path| -> bool {
+        dir.join("node.exe").is_file() && dir.join("node_modules/npm/bin/npm-cli.js").is_file()
+    };
+    // 1) 已下载的内置 Node
+    let managed = managed_node_dir(data_dir);
+    if has_usable_node(&managed) {
+        return Ok(managed);
+    }
+    // 2) 系统 PATH 上的 Node（需旁边有 npm-cli.js）
+    for seg in current_effective_path(home).split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let dir = PathBuf::from(seg);
+        let node_exe = dir.join("node.exe");
+        if !node_exe.is_file() {
+            continue;
+        }
+        if has_usable_node(&dir) {
+            log(&format!("使用系统已有 Node：{}", node_exe.display()));
+            return Ok(dir);
+        }
+        // 某些 Node 管理器（nvm 等）目录结构不同，通过 process.execPath 查询真实目录
+        if let Ok((0, out)) = run_process(&node_exe, &["-p".into(), "require('path').dirname(process.execPath)".into()], None, &[], None, Duration::from_secs(10), &|_| {}) {
+            if let Some(line) = out.lines().map(|l| l.trim()).find(|l| l.len() > 2 && !l.starts_with("Process")) {
+                let real = PathBuf::from(line);
+                if has_usable_node(&real) {
+                    log(&format!("使用系统 Node（真实路径）：{}", real.display()));
+                    return Ok(real);
+                }
+            }
+        }
+    }
+    // 3) 下载便携 Node 22 LTS
+    log("未检测到可用 Node 环境，正在准备内置便携 Node 22 LTS（约 30 MB，仅下载一次）…");
+    let version = fetch_node22_version(mirror);
+    let fname = format!("node-{version}-win-x64.zip");
+    let urls = if mirror {
+        vec![
+            format!("https://registry.npmmirror.com/-/binary/node/{version}/{fname}"),
+            format!("https://nodejs.org/dist/{version}/{fname}"),
+        ]
+    } else {
+        vec![
+            format!("https://nodejs.org/dist/{version}/{fname}"),
+            format!("https://registry.npmmirror.com/-/binary/node/{version}/{fname}"),
+        ]
+    };
+    let sums_text = {
+        let mut s = String::new();
+        for base in [
+            format!("https://nodejs.org/dist/{version}/SHASUMS256.txt"),
+            format!("https://registry.npmmirror.com/-/binary/node/{version}/SHASUMS256.txt"),
+        ] {
+            if let Ok(t) = get_text(&base, 15) {
+                s = t;
+                break;
+            }
+        }
+        s
+    };
+    let sha = sums_text
+        .lines()
+        .find(|l| l.trim_end().ends_with(&fname))
+        .and_then(|l| l.split_whitespace().next().map(|s| s.to_string()))
+        .unwrap_or_default();
+
+    let tmp_dir = data_dir.join("runtime/tmp");
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    let zip_path = tmp_dir.join(&fname);
+    let mut last_err = String::new();
+    for url in &urls {
+        let node_expect = if sha.is_empty() { None } else { Some(HashExpect::Sha256(sha.clone())) };
+        match download_to_file(url, &zip_path, node_expect.as_ref(), progress) {
+            Ok(_) => {
+                last_err.clear();
+                break;
+            }
+            Err(e) => {
+                log(&format!("Node 下载源失败，尝试备用源：{e}"));
+                last_err = e;
+            }
+        }
+    }
+    if !last_err.is_empty() {
+        return Err(format!("下载便携 Node 失败：{last_err}"));
+    }
+
+    let staging = data_dir.join("runtime").join(format!("node-staging-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+    extract_zip_all(&zip_path, &staging, true)?;
+    fs::remove_file(&zip_path).ok();
+    if !has_usable_node(&staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err("解压后的便携 Node 缺少 npm，安装包可能不完整".into());
+    }
+    if let Some(parent) = managed.parent() {
+        fs::create_dir_all(parent).ok();
+    }
+    if managed.exists() {
+        let old = data_dir.join("runtime").join(format!("node-old-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+        fs::rename(&managed, &old).map_err(|e| format!("替换旧 Node 目录失败：{e}"))?;
+        fs::rename(&staging, &managed).map_err(|e| format!("启用新 Node 目录失败：{e}"))?;
+        fs::remove_dir_all(&old).ok();
+    } else {
+        fs::rename(&staging, &managed).map_err(|e| format!("部署便携 Node 失败：{e}"))?;
+    }
+    log(&format!("便携 Node {version} 已就绪：{}", managed.display()));
+    Ok(managed)
+}
+
+fn fetch_node22_version(mirror: bool) -> String {
+    let urls = if mirror {
+        ["https://registry.npmmirror.com/-/binary/node/index.json", "https://nodejs.org/dist/index.json"]
+    } else {
+        ["https://nodejs.org/dist/index.json", "https://registry.npmmirror.com/-/binary/node/index.json"]
+    };
+    for u in urls {
+        if let Ok(txt) = get_text(u, 15) {
+            if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&txt) {
+                for it in arr {
+                    let ver = it.get("version").and_then(|x| x.as_str()).unwrap_or("");
+                    let lts = it.get("lts").and_then(|x| x.as_str()).unwrap_or("");
+                    if !lts.is_empty() && ver.starts_with("v22.") {
+                        return ver.to_string();
+                    }
+                }
+            }
+        }
+    }
+    "v22.24.0".to_string()
+}
+
+/* ------------------------------ 各方法执行器 ------------------------------ */
+
+pub struct ExecCtx<'a> {
+    pub home: &'a Path,
+    pub data_dir: &'a Path,
+    pub dir: PathBuf,           // 目标安装目录（MSIX 时为空）
+    pub mirror: bool,
+    pub log: &'a dyn Fn(&str),
+    pub progress: &'a dyn Fn(&str, f64, u64, Option<u64>),
+    pub tmp_dir: &'a Path,
+}
+
+fn run_installer_url(url: &str, sha256: &str, ctx: &ExecCtx, label: &str) -> Result<PathBuf, String> {
+    let fname = url.split('/').next_back().and_then(|s| s.split('?').next()).filter(|s| !s.is_empty()).unwrap_or("installer.exe");
+    let dest = ctx.tmp_dir.join(format!("{label}-{}", fname.replace(['/', '\\'], "_")));
+    let expect = if sha256.trim().is_empty() { None } else { Some(HashExpect::Sha256(sha256.trim().to_string())) };
+    (ctx.log)(&format!("开始下载 {label} 安装包：{url}"));
+    download_to_file(url, &dest, expect.as_ref(), &|done, total| (ctx.progress)("正在下载安装包", download_ratio(done, total) * 90.0, done, total))?;
+    Ok(dest)
+}
+
+fn download_ratio(done: u64, total: Option<u64>) -> f64 {
+    match total {
+        Some(t) if t > 0 => (done as f64 / t as f64).clamp(0.0, 1.0),
+        _ => 0.35, // 未知总大小时给一个进行中的视觉进度
+    }
+}
+
+/// 执行 NSIS 静默安装：/S /currentuser /D=<目录>（raw_arg 不带引号）。
+fn exec_nsis(installer: &Path, dir: &Path, scope: &str, ctx: &ExecCtx) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("创建安装目录失败 {}：{e}", dir.display()))?;
+    let mut args = vec!["/S".to_string()];
+    if !scope.eq_ignore_ascii_case("machine") {
+        args.push("/currentuser".to_string());
+    }
+    let raw = format!("/D={}", dir.display());
+    (ctx.log)(&format!("静默安装参数：{} /D={}", args.join(" "), dir.display()));
+    let (code, out) = run_process(installer, &args, Some(&raw), &[], None, Duration::from_secs(600), ctx.log)?;
+    if code != 0 {
+        return Err(format!("NSIS 静默安装返回退出码 {code}：{out}"));
+    }
+    Ok(())
+}
+
+fn exec_inno(installer: &Path, dir: &Path, ctx: &ExecCtx) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("创建安装目录失败 {}：{e}", dir.display()))?;
+    let args: Vec<String> = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let raw = format!("/DIR=\"{}\"", dir.display());
+    (ctx.log)(&format!("Inno 静默安装到 {}", dir.display()));
+    let (code, out) = run_process(installer, &args, Some(&raw), &[], None, Duration::from_secs(900), ctx.log)?;
+    if code != 0 {
+        return Err(format!("Inno 静默安装返回退出码 {code}：{out}"));
+    }
+    Ok(())
+}
+
+fn exec_msix(installer: &Path, ctx: &ExecCtx) -> Result<(), String> {
+    let path = installer.to_string_lossy().to_string();
+    let script = format!(
+        "$ErrorActionPreference = 'Continue'; try {{ Add-AppxPackage -LiteralPath {} -ForceApplicationShutdown -ErrorAction Stop; Write-Output 'EVANONE_MSIX_OK'; exit 0 }} catch {{ Write-Output ('EVANONE_MSIX_ERR: ' + $_.Exception.Message); if ($_.Exception.Message -match '0x80073D06|0x80073D17') {{ Write-Output 'EVANONE_MSIX_ALREADY'; exit 0 }} else {{ exit 1 }} }}",
+        ps_quote_single(&path)
+    );
+    let tmp_ps1 = write_temp_script(ctx.tmp_dir, "install-msix.ps1", &script)?;
+    (ctx.log)("正在通过 Add-AppxPackage 静默安装/更新 MSIX…");
+    let (code, out) = run_ps_file(&tmp_ps1, &[], &[], Duration::from_secs(600), ctx.log)?;
+    fs::remove_file(&tmp_ps1).ok();
+    if code != 0 && !out.contains("EVANONE_MSIX_OK") && !out.contains("EVANONE_MSIX_ALREADY") {
+        return Err(format!("MSIX 安装失败（退出码 {code}）：\n{out}"));
+    }
+    Ok(())
+}
+
+fn run_official_ps1(urls: &[&str], extra_args: &[String], envs: &[(String, String)], ctx: &ExecCtx, label: &str) -> Result<(), String> {
+    let mut content = None;
+    for u in urls {
+        match get_text(u, 30) {
+            Ok(t) if t.len() > 200 => {
+                content = Some(t);
+                break;
+            }
+            Ok(_) => continue,
+            Err(e) => (ctx.log)(&format!("脚本主源获取失败，尝试备用源：{e}")),
+        }
+    }
+    let text = content.ok_or_else(|| format!("无法下载 {label} 官方安装脚本"))?;
+    let path = write_temp_script(ctx.tmp_dir, &format!("{label}-install.ps1"), &text)?;
+    let envs_with_path = {
+        let mut v: Vec<(String, String)> = proxy_env_pairs();
+        for (k, val) in envs {
+            v.retain(|(ek, _)| !ek.eq_ignore_ascii_case(k));
+            v.push((k.clone(), val.clone()));
+        }
+        v
+    };
+    let (code, out) = run_ps_file(&path, extra_args, &envs_with_path, Duration::from_secs(1500), ctx.log)?;
+    fs::remove_file(&path).ok();
+    if code != 0 {
+        return Err(format!("{label} 官方脚本退出码 {code}：\n{out}"));
+    }
+    Ok(())
+}
+
+/// 执行一个版本的完整安装/更新流程（在工作线程内调用）。
+pub fn execute_install(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec) -> Result<(String, String), String> {
+    fs::create_dir_all(ctx.tmp_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    let install_root = ctx.dir.clone();
+    let stage_dir = ctx.tmp_dir.join(format!("dl-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+    fs::create_dir_all(&stage_dir).map_err(|e| format!("创建下载目录失败：{e}"))?;
+
+    match &ed.method {
+        MethodKind::ClaudeNative => {
+            let ver = fetch_latest_version(ctx.home, app_id, ed, ctx.mirror)?.ok_or("获取最新版本失败")?;
+            let arch = if cfg!(target_arch = "aarch64") { "win32-arm64" } else { "win32-x64" };
+            let manifest_url = format!("https://downloads.claude.ai/claude-code-releases/{ver}/manifest.json");
+            let manifest: Value = serde_json::from_str(&get_text(&manifest_url, 20)?).map_err(|e| format!("解析 Claude manifest 失败：{e}"))?;
+            let sha = manifest
+                .get("platforms")
+                .and_then(|p| p.get(arch))
+                .and_then(|p| p.get("checksum"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("");
+            let url = format!("https://downloads.claude.ai/claude-code-releases/{ver}/{arch}/claude.exe");
+            let dest_tmp = stage_dir.join("claude.exe");
+            (ctx.log)(&format!("下载 Claude Code v{ver}（{arch}）…"));
+            let expect = if sha.is_empty() { None } else { Some(HashExpect::Sha256(sha.to_string())) };
+            download_to_file(&url, &dest_tmp, expect.as_ref(), &|d, t| (ctx.progress)("正在下载 claude.exe", download_ratio(d, t) * 92.0, d, t))?;
+            install_downloaded_file(&dest_tmp, &install_root.join("claude.exe"))?;
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            Ok((ver, install_root.join("claude.exe").to_string_lossy().to_string()))
+        }
+        MethodKind::CodexZip => {
+            let ver = fetch_npm_latest("@openai/codex", ctx.mirror)?;
+            let target = if cfg!(target_arch = "aarch64") { "codex-aarch64-pc-windows-msvc.exe.zip" } else { "codex-x86_64-pc-windows-msvc.exe.zip" };
+            let url = format!("https://github.com/openai/codex/releases/download/rust-v{ver}/{target}");
+            let zip = stage_dir.join("codex.zip");
+            (ctx.log)(&format!("下载 Codex v{ver} 官方二进制包…"));
+            download_to_file(&url, &zip, None, &|d, t| (ctx.progress)("正在下载 Codex", download_ratio(d, t) * 92.0, d, t))?;
+            extract_zip_matching(&zip, |n| n.replace('\\', "/").to_ascii_lowercase().ends_with("codex.exe"), &install_root.join("codex.exe"))?;
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            Ok((ver, install_root.join("codex.exe").to_string_lossy().to_string()))
+        }
+        MethodKind::OpencodeZip => {
+            let ver = fetch_npm_latest("opencode-ai", ctx.mirror)?;
+            let url = format!("https://github.com/anomalyco/opencode/releases/download/v{ver}/opencode-windows-x64.zip");
+            let zip = stage_dir.join("opencode.zip");
+            (ctx.log)(&format!("下载 OpenCode v{ver} 官方压缩包…"));
+            download_to_file(&url, &zip, None, &|d, t| (ctx.progress)("正在下载 OpenCode", download_ratio(d, t) * 92.0, d, t))?;
+            extract_zip_matching(&zip, |n| n.replace('\\', "/").to_ascii_lowercase().ends_with("opencode.exe"), &install_root.join("opencode.exe"))?;
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            Ok((ver, install_root.join("opencode.exe").to_string_lossy().to_string()))
+        }
+        MethodKind::KimiExe => {
+            let ver = get_text("https://code.kimi.com/kimi-code/latest", 15)?.trim().to_string();
+            let base = format!("https://code.kimi.com/kimi-code/binaries/{ver}");
+            let sha_txt = get_text(&format!("{base}/kimi-code-win32-x64.exe.sha256"), 15).unwrap_or_default();
+            let sha = sha_txt.split_whitespace().next().unwrap_or("").to_string();
+            let tmp = stage_dir.join("kimi.exe");
+            (ctx.log)(&format!("下载 Kimi Code v{ver} 二进制…"));
+            let expect = if sha.is_empty() { None } else { Some(HashExpect::Sha256(sha)) };
+            download_to_file(&format!("{base}/kimi-code-win32-x64.exe"), &tmp, expect.as_ref(), &|d, t| (ctx.progress)("正在下载 Kimi Code", download_ratio(d, t) * 92.0, d, t))?;
+            install_downloaded_file(&tmp, &install_root.join("kimi.exe"))?;
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            Ok((ver, install_root.join("kimi.exe").to_string_lossy().to_string()))
+        }
+        MethodKind::AgyCli => {
+            let txt = get_text("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json", 20)?;
+            let v: Value = serde_json::from_str(&txt).map_err(|e| format!("解析 Agy manifest 失败：{e}"))?;
+            let ver = v.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let url = v.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let sha512 = v.get("sha512").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if url.is_empty() {
+                return Err("Agy manifest 缺少下载地址".into());
+            }
+            let tmp = stage_dir.join("agy.exe");
+            let expect = if sha512.is_empty() { None } else { Some(HashExpect::Sha512(sha512)) };
+            download_to_file(&url, &tmp, expect.as_ref(), &|d, t| (ctx.progress)("正在下载 Antigravity CLI", download_ratio(d, t) * 92.0, d, t))?;
+            install_downloaded_file(&tmp, &install_root.join("agy.exe"))?;
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            Ok((ver, install_root.join("agy.exe").to_string_lossy().to_string()))
+        }
+        MethodKind::Npm { pkg, bin, extra } => {
+            let node_dir = ensure_node_runtime(ctx.data_dir, ctx.home, ctx.mirror, ctx.log, &|d, t| (ctx.progress)("正在准备便携 Node", download_ratio(d, t) * 30.0, d, t))?;
+            let node_exe = node_dir.join("node.exe");
+            let npm_cli = node_dir.join("node_modules/npm/bin/npm-cli.js");
+            // 安装前确认系统原本是否已有独立 Node（决定是否需要把托管 Node 追加到用户 PATH）
+            let system_had_node = current_effective_path(ctx.home)
+                .split(';')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && PathBuf::from(s) != node_dir)
+                .any(|seg| PathBuf::from(seg).join("node.exe").is_file());
+
+            fs::create_dir_all(&install_root).map_err(|e| format!("创建安装目录失败：{e}"))?;
+            let envs: Vec<(String, String)> = vec![(
+                "PATH".to_string(),
+                format!("{};{}", node_dir.display(), current_effective_path(ctx.home)),
+            )];
+            let registries = if ctx.mirror {
+                ["https://registry.npmmirror.com", "https://registry.npmjs.org"]
+            } else {
+                ["https://registry.npmjs.org", "https://registry.npmmirror.com"]
+            };
+            let mut last_err = String::new();
+            for reg in registries {
+                let mut args: Vec<String> = vec![
+                    npm_cli.to_string_lossy().to_string(),
+                    "install".into(),
+                    "-g".into(),
+                    "--prefix".into(),
+                    install_root.to_string_lossy().to_string(),
+                    format!("{pkg}@latest"),
+                    "--registry".into(),
+                    reg.to_string(),
+                    "--loglevel=info".into(),
+                ];
+                for ex in *extra {
+                    args.push(ex.to_string());
+                }
+                (ctx.log)(&format!("执行 npm install -g {pkg}@latest（registry: {reg}）→ {}", install_root.display()));
+                (ctx.progress)("npm 正在安装依赖与二进制", 45.0, 0, None);
+                let start = Instant::now();
+                let (code, out) = run_process(&node_exe, &args, None, &envs, None, Duration::from_secs(1200), &|line| {
+                    // 把 npm 日志转交外层并顺带刷新动态百分比
+                    (ctx.log)(line);
+                    let pct = (45.0 + (start.elapsed().as_secs() as f64 * 0.35)).min(93.0);
+                    (ctx.progress)("npm 正在安装依赖与二进制", pct, 0, None);
+                })?;
+                if code == 0 {
+                    last_err.clear();
+                    break;
+                }
+                last_err = format!("npm 退出码 {code}：{}", out.lines().rev().take(15).collect::<Vec<_>>().join("\n"));
+                (ctx.log)(&format!("当前 npm 源安装失败（{reg}），尝试备用源…"));
+            }
+            if !last_err.is_empty() {
+                return Err(format!("npm 安装 {pkg} 失败：\n{last_err}"));
+            }
+            let bin_path = find_bin_in_dir(&install_root, "", ed.bin_name)
+                .or_else(|| find_bin_in_dir(&install_root, "", bin))
+                .ok_or_else(|| format!("安装结束但未在 {} 找到 {bin} 启动器", install_root.display()))?;
+            // 写入 PATH：CLI 目录前置；若原本没有系统 Node，托管 Node 追加到用户 PATH 末尾供 .cmd 调用 node
+            let prepend = if ed.bin_subdir.is_empty() { vec![install_root.clone()] } else { vec![install_root.join(ed.bin_subdir)] };
+            let append = if !system_had_node && node_dir.starts_with(ctx.data_dir) { vec![node_dir.clone()] } else { vec![] };
+            if let Err(e) = ensure_user_path(&prepend, &append, ctx.log) {
+                (ctx.log)(&format!("自动写入 PATH 未成功（可手动添加 {} 到 PATH）：{e}", prepend[0].display()));
+            }
+            let mut ver = query_bin_version(&bin_path, ctx.home).unwrap_or_default();
+            if ver.is_empty() {
+                if let Ok(raw) = fs::read_to_string(install_root.join("node_modules").join(pkg).join("package.json")) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                        ver = v.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    }
+                }
+            }
+            (ctx.log)(&format!("已生成启动器：{}", bin_path.display()));
+            Ok((ver, bin_path.to_string_lossy().to_string()))
+        }
+        MethodKind::McodeScript => {
+            (ctx.progress)("官方脚本正在安装 MCode", 35.0, 0, None);
+            let envs = vec![
+                ("MCODE_INSTALL_DIR".to_string(), install_root.to_string_lossy().to_string()),
+                ("MCODE_DOWNLOAD_MIRROR".to_string(), if ctx.mirror { "cn".into() } else { "global".into() }),
+            ];
+            run_official_ps1(&["https://filecdn.minimax.chat/public/install.ps1"], &[], &envs, ctx, "mcode")?;
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            let ver = fetch_npm_latest("@minimax-ai/code", ctx.mirror).unwrap_or_default();
+            Ok((ver, install_root.join("mcode.cmd").to_string_lossy().to_string()))
+        }
+        MethodKind::HermesScript => {
+            (ctx.progress)("官方脚本正在安装 Hermes Agent", 25.0, 0, None);
+            let install_sub = install_root.join("hermes-agent");
+            let args = vec![
+                "-HermesHome".to_string(), install_root.to_string_lossy().to_string(),
+                "-InstallDir".to_string(), install_sub.to_string_lossy().to_string(),
+                "-NonInteractive".to_string(),
+                "-NoGatewayService".to_string(),
+                "-SkipBrowser".to_string(),
+            ];
+            run_official_ps1(
+                &["https://hermes-agent.nousresearch.com/install.ps1", "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1"],
+                &args,
+                &[],
+                ctx,
+                "hermes",
+            )?;
+            let bin_dir = install_root.join("bin");
+            let bin_path = find_bin_in_dir(&install_root, "bin", "hermes").unwrap_or_else(|| bin_dir.join("hermes.exe"));
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            let ver = fetch_latest_version(ctx.home, app_id, ed, ctx.mirror).ok().flatten().unwrap_or_default();
+            Ok((ver, bin_path.to_string_lossy().to_string()))
+        }
+        MethodKind::OmpScript => {
+            (ctx.progress)("官方脚本正在安装 OMP 预编译二进制", 35.0, 0, None);
+            let envs = vec![("PI_INSTALL_DIR".to_string(), install_root.to_string_lossy().to_string())];
+            let args = vec!["-Binary".to_string()];
+            run_official_ps1(&["https://omp.sh/install.ps1"], &args, &envs, ctx, "omp")?;
+            let bin_path = install_root.join("omp.exe");
+            finalize_cli_path(&install_root, ed.bin_subdir, ctx)?;
+            let ver = query_bin_version(&bin_path, ctx.home).unwrap_or_default();
+            Ok((ver, bin_path.to_string_lossy().to_string()))
+        }
+        MethodKind::WingetMsix { pkg_id } => {
+            let w = winget_installer(pkg_id, "msix")?;
+            (ctx.progress)("正在下载 MSIX 安装包", 5.0, 0, None);
+            let installer = run_installer_url(&w.url, &w.sha256, ctx, "msix")?;
+            (ctx.progress)("正在静默部署 MSIX", 92.0, 0, None);
+            exec_msix(&installer, ctx)?;
+            fs::remove_file(&installer).ok();
+            Ok((w.version, String::new()))
+        }
+        MethodKind::WingetNsis { pkg_id } => {
+            let w = winget_installer(pkg_id, "nullsoft")?;
+            let installer = run_installer_url(&w.url, &w.sha256, ctx, "nsis")?;
+            (ctx.progress)("正在静默安装（NSIS）", 93.0, 0, None);
+            exec_nsis(&installer, &install_root, &w.scope, ctx)?;
+            fs::remove_file(&installer).ok();
+            Ok((w.version, String::new()))
+        }
+        MethodKind::WingetInno { pkg_id } => {
+            let w = winget_installer(pkg_id, "inno")?;
+            let installer = run_installer_url(&w.url, &w.sha256, ctx, "inno")?;
+            (ctx.progress)("正在静默安装（Inno Setup）", 93.0, 0, None);
+            exec_inno(&installer, &install_root, ctx)?;
+            fs::remove_file(&installer).ok();
+            Ok((w.version, String::new()))
+        }
+        MethodKind::AntigravityDesktop => {
+            let html = get_text("https://antigravity.google/download", 20)?;
+            let (ver_build, url) = antigravity_desktop_link(&html)?;
+            (ctx.log)(&format!("下载 Antigravity 桌面版 {ver_build}…"));
+            let dest = stage_dir.join("Antigravity-x64.exe");
+            download_to_file(&url, &dest, None, &|d, t| (ctx.progress)("正在下载 Antigravity 桌面版", download_ratio(d, t) * 90.0, d, t))?;
+            exec_nsis(&dest, &install_root, "user", ctx)?;
+            fs::remove_file(&dest).ok();
+            let ver = ver_build.split('-').next().unwrap_or(&ver_build).to_string();
+            Ok((ver, String::new()))
+        }
+        MethodKind::ZcodeDesktop => {
+            let html = get_text("https://zcode.z.ai/cn/docs/install", 20)?;
+            let (ver, url) = zcode_desktop_link(&html)?;
+            (ctx.log)(&format!("下载 ZCode 桌面版 v{ver}…"));
+            let dest = stage_dir.join("ZCode-setup.exe");
+            download_to_file(&url, &dest, None, &|d, t| (ctx.progress)("正在下载 ZCode 桌面版", download_ratio(d, t) * 90.0, d, t))?;
+            exec_nsis(&dest, &install_root, "user", ctx)?;
+            fs::remove_file(&dest).ok();
+            Ok((ver, String::new()))
+        }
+        MethodKind::CcswitchZip => {
+            let latest_txt = get_text("https://github.com/farion1231/cc-switch/releases/latest/download/latest.json", 20)?;
+            let v: Value = serde_json::from_str(&latest_txt).map_err(|e| format!("解析 latest.json 失败：{e}"))?;
+            let ver = v.get("version").and_then(|x| x.as_str()).unwrap_or("").trim_start_matches('v').to_string();
+            let url = format!("https://github.com/farion1231/cc-switch/releases/download/v{ver}/CC-Switch-v{ver}-Windows-Portable.zip");
+            let zip = stage_dir.join("ccswitch.zip");
+            download_to_file(&url, &zip, None, &|d, t| (ctx.progress)("正在下载 CC Switch 便携版", download_ratio(d, t) * 90.0, d, t))?;
+            (ctx.progress)("正在解压覆盖到目标目录", 93.0, 0, None);
+            extract_zip_all(&zip, &install_root, false)?;
+            fs::remove_file(&zip).ok();
+            let exe = install_root.join("cc-switch.exe");
+            ensure_desktop_shortcut(&exe, "CC Switch", ctx.home, ctx.log);
+            Ok((ver, exe.to_string_lossy().to_string()))
+        }
+    }
+}
+
+fn finalize_cli_path(install_root: &Path, bin_subdir: &str, ctx: &ExecCtx) -> Result<(), String> {
+    let path_dir = if !bin_subdir.is_empty() { install_root.join(bin_subdir) } else { install_root.to_path_buf() };
+    if let Err(e) = ensure_user_path(&[path_dir], &[], ctx.log) {
+        (ctx.log)(&format!("自动写入 PATH 未成功（可手动将 {} 加入 PATH）：{e}", install_root.display()));
+    }
+    Ok(())
+}

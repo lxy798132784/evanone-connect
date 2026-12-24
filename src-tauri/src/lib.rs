@@ -2,6 +2,7 @@ mod adapters;
 mod fsutil;
 mod model;
 mod net;
+mod toolmgr;
 #[cfg(test)]
 mod tests;
 
@@ -493,7 +494,12 @@ pub fn run() {
             list_transactions,
             open_external,
             get_target_draft,
-            preview_target_override
+            preview_target_override,
+            toolmgr::inspect_tool_install,
+            toolmgr::start_tool_install,
+            toolmgr::get_tool_task,
+            toolmgr::list_tool_tasks,
+            toolmgr::pick_install_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

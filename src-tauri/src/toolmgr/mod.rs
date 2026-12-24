@@ -1,0 +1,707 @@
+//! 应用一键安装 / 无感更新模块：区分 Desktop 与 CLI、支持自定义目录与后台任务进度轮询。
+pub mod plans;
+mod runtime;
+
+use crate::AppState;
+use plans::*;
+use runtime::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/* ------------------------------ 数据结构 ------------------------------ */
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EditionStatus {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub method_label: String,
+    pub supports_custom_dir: bool,
+    pub default_dir: String,
+    pub large_download: bool,
+    pub note: String,
+    pub installed: bool,
+    pub local_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub running: bool,
+    pub task_status: String,
+    pub task_percent: f64,
+    pub task_stage: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct InspectResult {
+    pub app_id: String,
+    pub name: String,
+    pub editions: Vec<EditionStatus>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ToolTaskSnapshot {
+    pub task_id: String,
+    pub app_id: String,
+    pub edition_id: String,
+    pub edition_label: String,
+    pub mode: String,
+    pub status: String, // running | done | error
+    pub stage: String,
+    pub percent: f64,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub logs: Vec<String>,
+    pub error: Option<String>,
+    pub version_before: String,
+    pub version_after: String,
+    pub install_dir: String,
+    pub started_at: u64,
+    pub finished_at: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InstallRecord {
+    pub app_id: String,
+    pub edition_id: String,
+    pub method: String,
+    pub version: String,
+    pub install_dir: String,
+    pub bin_path: String,
+    pub updated_at: u64,
+}
+
+impl Default for InstallRecord {
+    fn default() -> Self {
+        Self {
+            app_id: String::new(),
+            edition_id: String::new(),
+            method: String::new(),
+            version: String::new(),
+            install_dir: String::new(),
+            bin_path: String::new(),
+            updated_at: 0,
+        }
+    }
+}
+
+static TASKS: LazyLock<Mutex<HashMap<String, ToolTaskSnapshot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ACTIVE_KEYS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn task_key(app_id: &str, edition_id: &str) -> String {
+    format!("{app_id}::{edition_id}")
+}
+
+fn load_records(data_dir: &Path) -> Vec<InstallRecord> {
+    let p = data_dir.join("tool_installs.json");
+    fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn save_record(data_dir: &Path, rec: InstallRecord) {
+    let mut all = load_records(data_dir);
+    all.retain(|r| !(r.app_id == rec.app_id && r.edition_id == rec.edition_id));
+    all.push(rec);
+    fs::create_dir_all(data_dir).ok();
+    if let Ok(raw) = serde_json::to_string_pretty(&all) {
+        let _ = fs::write(data_dir.join("tool_installs.json"), raw);
+    }
+}
+
+fn update_task<F: FnOnce(&mut ToolTaskSnapshot)>(task_id: &str, f: F) {
+    if let Ok(mut map) = TASKS.lock() {
+        if let Some(t) = map.get_mut(task_id) {
+            f(t);
+            if t.logs.len() > 400 {
+                let excess = t.logs.len() - 400;
+                t.logs.drain(0..excess);
+            }
+        }
+    }
+}
+
+/* ------------------------------ 探测逻辑 ------------------------------ */
+
+fn clean_path_str(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    { s.replace('/', "\\") }
+    #[cfg(not(target_os = "windows"))]
+    { s }
+}
+
+fn default_dir_with_existing(home: &Path, app_id: &str, ed: &EditionSpec, local: &LocalInstall, recorded_dirs: &[PathBuf]) -> PathBuf {
+    // 已安装桌面应用时，默认目录预填实际检测到的安装目录（方便原地更新）
+    if local.installed && ed.supports_custom_dir && !local.install_dir.is_empty() {
+        let p = PathBuf::from(&local.install_dir);
+        // 排除 MSI / WindowsApps 等不适合便携覆盖或不在常规目录的情况之外，都可原地更新
+        if !local.install_dir.to_ascii_lowercase().contains("windowsapps") {
+            return p;
+        }
+    }
+    if let Some(d) = recorded_dirs.first() {
+        return d.clone();
+    }
+    default_dir_for(home, app_id, ed)
+}
+
+fn build_inspect(home: &Path, data_dir: &Path, app_id: &str, mirror: bool) -> Result<InspectResult, String> {
+    let specs = editions_for(app_id);
+    if specs.is_empty() {
+        return Err(format!("暂不支持安装该应用：{app_id}"));
+    }
+    let mut cache = DetectCache::new();
+    let records = load_records(data_dir);
+    let mut locals: Vec<LocalInstall> = Vec::with_capacity(specs.len());
+    for ed in &specs {
+        let rec_dirs: Vec<PathBuf> = records
+            .iter()
+            .filter(|r| r.app_id == app_id && r.edition_id == ed.id && !r.install_dir.is_empty())
+            .map(|r| PathBuf::from(&r.install_dir))
+            .collect();
+        let local = cache.detect_local(home, app_id, ed, &rec_dirs);
+        locals.push(local);
+    }
+
+    // 并行获取各 edition 的最新版本，避免串行网络请求叠加超时
+    let latest_results: Vec<Option<String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = specs
+            .iter()
+            .map(|ed| s.spawn(move || fetch_latest_version(home, app_id, ed, mirror)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().ok().and_then(|r| r.ok()).flatten().unwrap_or_default())
+            .map(|s| if s.is_empty() { None } else { Some(s) })
+            .collect()
+    });
+
+    let tasks_map = TASKS.lock().map(|m| m.clone()).unwrap_or_default();
+    let mut out = Vec::with_capacity(specs.len());
+    for (idx, ed) in specs.iter().enumerate() {
+        let local = &locals[idx];
+        let rec_dirs: Vec<PathBuf> = records
+            .iter()
+            .filter(|r| r.app_id == app_id && r.edition_id == ed.id && !r.install_dir.is_empty())
+            .map(|r| PathBuf::from(&r.install_dir))
+            .collect();
+        let default_dir = default_dir_with_existing(home, app_id, ed, local, &rec_dirs);
+        let latest_version = latest_results.get(idx).cloned().flatten().unwrap_or_default();
+        let is_msix = matches!(ed.method, MethodKind::WingetMsix { .. });
+        let update_available = local.installed && !latest_version.is_empty() && is_remote_newer(&local.version, &latest_version, is_msix);
+
+        let running_task = tasks_map
+            .values()
+            .filter(|t| t.app_id == app_id && t.edition_id == ed.id && t.status == "running")
+            .max_by_key(|t| t.started_at);
+        let last_task = tasks_map
+            .values()
+            .filter(|t| t.app_id == app_id && t.edition_id == ed.id)
+            .max_by_key(|t| t.started_at);
+
+        let (running, t_status, t_pct, t_stage) = match running_task {
+            Some(t) => (true, t.status.clone(), t.percent, t.stage.clone()),
+            None => match last_task {
+                Some(t) if now_ms().saturating_sub(t.finished_at.unwrap_or(0)) < 60_000 => {
+                    (false, t.status.clone(), t.percent, t.stage.clone())
+                }
+                _ => (false, String::new(), 0.0, String::new()),
+            },
+        };
+
+        out.push(EditionStatus {
+            id: ed.id.to_string(),
+            label: ed.label.to_string(),
+            kind: ed.kind.to_string(),
+            method_label: ed.method_label.to_string(),
+            supports_custom_dir: ed.supports_custom_dir,
+            default_dir: clean_path_str(&default_dir),
+            large_download: ed.large_download,
+            note: ed.note.to_string(),
+            installed: local.installed,
+            local_version: local.version.clone(),
+            latest_version,
+            update_available,
+            running,
+            task_status: t_status,
+            task_percent: t_pct,
+            task_stage: t_stage,
+        });
+    }
+    Ok(InspectResult { app_id: app_id.to_string(), name: crate::adapters::display_name(app_id), editions: out })
+}
+
+/* ------------------------------ 后台执行 ------------------------------ */
+
+pub fn start_task_inner(
+    home: PathBuf,
+    data_dir: PathBuf,
+    app_id: String,
+    edition_id: String,
+    dir_input: String,
+    mode: String,
+    mirror: bool,
+) -> Result<ToolTaskSnapshot, String> {
+    let ed = find_edition(&app_id, &edition_id).ok_or_else(|| format!("未知应用或版本选项：{app_id} / {edition_id}"))?;
+    let install_root = if ed.supports_custom_dir {
+        if dir_input.trim().is_empty() {
+            default_dir_for(&home, &app_id, &ed)
+        } else {
+            expand_dir_path(&dir_input, &home)?
+        }
+    } else {
+        // MSIX 系统目录管理：空目录
+        PathBuf::new()
+    };
+
+    let key = task_key(&app_id, &edition_id);
+    {
+        let mut active = ACTIVE_KEYS.lock().map_err(|_| "任务锁异常")?;
+        if active.contains(&key) {
+            return Err(format!("{}（{}）正在安装中，请稍候", crate::adapters::display_name(&app_id), ed.label));
+        }
+        active.insert(key.clone());
+    }
+
+    let task_id = format!("tt-{}-{}", now_ms(), &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let mode_str = if mode == "update" { "update".to_string() } else { "install".to_string() };
+    let snapshot = ToolTaskSnapshot {
+        task_id: task_id.clone(),
+        app_id: app_id.clone(),
+        edition_id: edition_id.clone(),
+        edition_label: ed.label.to_string(),
+        mode: mode_str.clone(),
+        status: "running".into(),
+        stage: "准备安装环境".into(),
+        percent: 1.0,
+        downloaded_bytes: 0,
+        total_bytes: None,
+        logs: vec![],
+        error: None,
+        version_before: String::new(),
+        version_after: String::new(),
+        install_dir: if install_root.as_os_str().is_empty() { "Windows 系统应用目录".into() } else { install_root.to_string_lossy().to_string() },
+        started_at: now_ms(),
+        finished_at: None,
+    };
+    if let Ok(mut map) = TASKS.lock() {
+        map.insert(task_id.clone(), snapshot.clone());
+        // 防止任务表无限增长：仅保留最近 40 个任务
+        if map.len() > 40 {
+            let mut finished: Vec<(u64, String)> = map
+                .values()
+                .filter(|t| t.status != "running")
+                .map(|t| (t.finished_at.unwrap_or(0), t.task_id.clone()))
+                .collect();
+            finished.sort_by_key(|(ts, _)| *ts);
+            let remove_n = map.len().saturating_sub(40);
+            for (_, id) in finished.into_iter().take(remove_n) {
+                map.remove(&id);
+            }
+        }
+    }
+
+    let tid = task_id.clone();
+    std::thread::spawn(move || {
+        let tmp_dir = data_dir.join("tool-downloads").join(&tid);
+        let log_fn = |line: &str| {
+            let l = line.trim_end();
+            if !l.is_empty() {
+                update_task(&tid, |t| t.logs.push(l.to_string()));
+            }
+        };
+        let progress_fn = |stage: &str, percent: f64, d: u64, total: Option<u64>| {
+            update_task(&tid, |t| {
+                t.stage = stage.to_string();
+                t.percent = percent.clamp(0.0, 99.0);
+                t.downloaded_bytes = d;
+                if total.is_some() {
+                    t.total_bytes = total;
+                }
+            });
+        };
+
+        let version_before = {
+            let mut cache = DetectCache::new();
+            cache.detect_local(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) }).version
+        };
+        update_task(&tid, |t| {
+            t.version_before = version_before.clone();
+            t.logs.push(format!("开始{} {}（{}）", if mode_str == "update" { "更新" } else { "安装" }, crate::adapters::display_name(&app_id), ed.label));
+            if !install_root.as_os_str().is_empty() {
+                t.logs.push(format!("目标目录：{}", install_root.display()));
+            }
+        });
+
+        let ctx = ExecCtx {
+            home: &home,
+            data_dir: &data_dir,
+            dir: install_root.clone(),
+            mirror,
+            log: &log_fn,
+            progress: &progress_fn,
+            tmp_dir: &tmp_dir,
+        };
+        let result = execute_install(&ctx, &app_id, &ed);
+
+        // 清理临时下载目录
+        fs::remove_dir_all(&tmp_dir).ok();
+
+        match result {
+            Ok((ver_from_exec, bin_path)) => {
+                // 安装后再探测一次实际版本（桌面应用以文件/注册表版本为准，但避免把不一致的编号当失败）
+                let mut after_ver = ver_from_exec.clone();
+                if !install_root.as_os_str().is_empty() || matches!(ed.method, MethodKind::WingetMsix { .. }) {
+                    let mut cache = DetectCache::new();
+                    let loc = cache.detect_local(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) });
+                    if loc.installed {
+                        if !loc.version.is_empty() && (after_ver.is_empty() || matches!(ed.method, MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip)) {
+                            // NSIS/Inno 的 PackageVersion 与软件内部 DisplayVersion 有时不同（如 CodeBuddy），本地版本以 DisplayVersion 为准
+                            after_ver = loc.version;
+                        }
+                    }
+                }
+                save_record(
+                    &data_dir,
+                    InstallRecord {
+                        app_id: app_id.clone(),
+                        edition_id: edition_id.clone(),
+                        method: ed.method_label.to_string(),
+                        version: after_ver.clone(),
+                        install_dir: if install_root.as_os_str().is_empty() { "系统目录".into() } else { install_root.to_string_lossy().to_string() },
+                        bin_path: bin_path.clone(),
+                        updated_at: now_ms(),
+                    },
+                );
+                update_task(&tid, |t| {
+                    t.status = "done".into();
+                    t.percent = 100.0;
+                    t.stage = "完成".into();
+                    if !after_ver.is_empty() {
+                        t.version_after = after_ver;
+                    } else {
+                        t.version_after = t.version_before.clone();
+                    }
+                    t.finished_at = Some(now_ms());
+                    t.logs.push("✔ 安装完成".to_string());
+                    if !bin_path.is_empty() {
+                        t.logs.push(format!("可执行文件：{bin_path}"));
+                    }
+                });
+            }
+            Err(e) => {
+                update_task(&tid, |t| {
+                    t.status = "error".into();
+                    t.stage = "安装失败".into();
+                    t.error = Some(e.clone());
+                    t.finished_at = Some(now_ms());
+                    t.logs.push(format!("✘ 安装失败：{e}"));
+                });
+            }
+        }
+        if let Ok(mut active) = ACTIVE_KEYS.lock() {
+            active.remove(&key);
+        }
+    });
+
+    Ok(snapshot)
+}
+
+/* ------------------------------ 目录选择器 ------------------------------ */
+
+fn pick_folder_blocking(default_dir: &str) -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "$default = {}; Add-Type -AssemblyName System.Windows.Forms | Out-Null; $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description = '选择安装目录'; $dlg.ShowNewFolderButton = $true; if ($default -and (Test-Path -LiteralPath $default)) {{ $dlg.SelectedPath = $default }}; $owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; $owner.StartPosition = 'CenterScreen'; $owner.Size = New-Object System.Drawing.Size(1,1); $owner.Opacity = 0; $owner.ShowInTaskbar = $false; $owner.Show(); $res = $dlg.ShowDialog($owner); $owner.Close(); if ($res -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output ('PICKED:' + $dlg.SelectedPath) }}",
+            ps_quote_single(default_dir)
+        );
+        let args = vec![
+            "-NoLogo".to_string(),
+            "-NoProfile".to_string(),
+            "-STA".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-Command".to_string(),
+            format!("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {script}"),
+        ];
+        let (code, out) = run_process(&powershell_path(), &args, None, &[], None, Duration::from_secs(300), &|_| {})?;
+        if code != 0 {
+            return Err(format!("打开文件夹选择窗口失败：{}", out.lines().take(5).collect::<Vec<_>>().join(" ")));
+        }
+        for line in out.lines().rev() {
+            if let Some(p) = line.trim().strip_prefix("PICKED:") {
+                if !p.is_empty() {
+                    return Ok(Some(p.to_string()));
+                }
+            }
+        }
+        Ok(None)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = default_dir;
+        Err("当前系统请直接输入安装目录路径".into())
+    }
+}
+
+/* ------------------------------ Tauri 命令 ------------------------------ */
+
+#[tauri::command]
+pub async fn inspect_tool_install(state: tauri::State<'_, AppState>, app_id: String, mirror: Option<bool>) -> Result<InspectResult, String> {
+    let home = state.home.clone();
+    let data_dir = state.data_dir.clone();
+    let app_id_c = app_id.clone();
+    tauri::async_runtime::spawn_blocking(move || build_inspect(&home, &data_dir, &app_id_c, mirror.unwrap_or(false)))
+        .await
+        .map_err(|e| format!("后台探测异常：{e}"))?
+}
+
+#[tauri::command]
+pub fn start_tool_install(
+    state: tauri::State<'_, AppState>,
+    app_id: String,
+    edition_id: String,
+    dir: Option<String>,
+    mode: Option<String>,
+    mirror: Option<bool>,
+) -> Result<ToolTaskSnapshot, String> {
+    start_task_inner(
+        state.home.clone(),
+        state.data_dir.clone(),
+        app_id,
+        edition_id,
+        dir.unwrap_or_default(),
+        mode.unwrap_or_else(|| "install".into()),
+        mirror.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+pub fn get_tool_task(task_id: String) -> Option<ToolTaskSnapshot> {
+    TASKS.lock().ok().and_then(|m| m.get(&task_id).cloned())
+}
+
+/// 返回当前正在运行的任务，以及最近 15 分钟内完成的任务（供卡片状态与完成提醒使用）。
+#[tauri::command]
+pub fn list_tool_tasks() -> Vec<ToolTaskSnapshot> {
+    let now = now_ms();
+    let mut out: Vec<ToolTaskSnapshot> = TASKS
+        .lock()
+        .map(|m| {
+            m.values()
+                .filter(|t| t.status == "running" || now.saturating_sub(t.finished_at.unwrap_or(0)) < 15 * 60_000)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|t| std::cmp::Reverse(t.started_at));
+    out.truncate(20);
+    out
+}
+
+#[tauri::command]
+pub async fn pick_install_dir(default_dir: Option<String>) -> Result<Option<String>, String> {
+    let def = default_dir.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || pick_folder_blocking(&def))
+        .await
+        .map_err(|e| format!("目录选择异常：{e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn catalog_covers_all_20_apps() {
+        for id in APP_IDS {
+            let eds = editions_for(id);
+            assert!(!eds.is_empty(), "app {id} must have at least one edition");
+        }
+        assert_eq!(APP_IDS.len(), 20);
+    }
+
+    #[test]
+    fn winget_dir_mapping() {
+        assert_eq!(winget_dir_for("Anthropic.Claude"), "a/Anthropic/Claude");
+        assert_eq!(winget_dir_for("Tencent.WorkBuddy"), "t/Tencent/WorkBuddy");
+        assert_eq!(winget_dir_for("OpenAI.ChatGPT"), "o/OpenAI/ChatGPT");
+    }
+
+    #[test]
+    fn version_comparison_rules() {
+        assert_eq!(version_cmp("2.43.0", "2.43.1"), Ordering::Less);
+        assert_eq!(version_cmp("2.43.1-12345", "2.43.1"), Ordering::Less);
+        assert!(is_remote_newer("2.43.0", "2.43.1-4643", false));
+        assert!(is_remote_newer("26.1218.5643.0", "26.1218.6710.0", true));
+        // Claude 本地 1.18xxx 与远端 19.x 编号体系不同，不误报升级
+        assert!(!is_remote_newer("1.18286.0.0", "19.39161.7", true));
+        assert_eq!(extract_version_token("2.11.0\n").as_deref(), Some("2.11.0"));
+        assert_eq!(extract_version_token("2.1.358 (Claude Code)").as_deref(), Some("2.1.358"));
+        assert_eq!(extract_version_token("hermes 0.19.0-win").as_deref(), Some("0.19.0-win"));
+    }
+
+    #[test]
+    fn winget_yaml_installer_selection() {
+        let y = r#"
+PackageIdentifier: Test.Pkg
+PackageVersion: 1.2.3
+InstallerType: inno
+Installers:
+  - Architecture: x64
+    Scope: user
+    InstallerType: inno
+    InstallerUrl: https://example.com/user.exe
+    InstallerSha256: ABCD
+  - Architecture: x64
+    Scope: machine
+    InstallerType: inno
+    InstallerUrl: https://example.com/machine.exe
+  - Architecture: x64
+    InstallerType: msix
+    InstallerUrl: https://example.com/pkg.msix
+"#;
+        let (ver, list) = parse_winget_installer_yaml(y, "inno").unwrap();
+        assert_eq!(ver, "1.2.3");
+        assert_eq!(list.len(), 2);
+        let (_, msix) = parse_winget_installer_yaml(y, "msix").unwrap();
+        assert_eq!(msix.len(), 1);
+    }
+
+    #[test]
+    fn parse_download_urls_from_html() {
+        let ag = r#"{"url":"https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-999/windows-x64/Antigravity-x64.exe"}"#;
+        let (v, u) = antigravity_desktop_link(ag).unwrap();
+        assert_eq!(v, "2.43.1-999");
+        assert!(u.ends_with("Antigravity-x64.exe"));
+
+        let zc = r#"https://cdn-zcode.z.ai/zcode/electron/releases/4.2.0/windows-x64/ZCode-4.2.0-win-x64.exe" "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.1/windows-x64/ZCode-4.2.1-win-x64.exe""#;
+        let (vz, _) = zcode_desktop_link(zc).unwrap();
+        assert_eq!(vz, "4.2.1");
+    }
+
+    #[test]
+    fn expand_dir_validates_and_expands() {
+        let home = PathBuf::from("C:\\Users\\test");
+        assert_eq!(expand_dir_path("~\\tools\\cli", &home).unwrap(), PathBuf::from("C:\\Users\\test\\tools\\cli"));
+        assert!(expand_dir_path("relative\\dir", &home).is_err());
+        assert!(expand_dir_path("D:\\bad<name>", &home).is_err());
+        assert!(expand_dir_path("   ", &home).is_err());
+    }
+
+    #[test]
+    #[ignore]
+    fn real_network_and_detect_smoke() {
+        let home = PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let tmp = std::env::temp_dir().join(format!("evanone-smoke-{}", uuid::Uuid::new_v4()));
+        let res = build_inspect(&home, &tmp, "codex", false).unwrap();
+        for e in &res.editions {
+            println!("codex/{}: installed={} local={} latest={} update={} dir={}", e.id, e.installed, e.local_version, e.latest_version, e.update_available, e.default_dir);
+        }
+
+        let ag = build_inspect(&home, &tmp, "agy", false).unwrap();
+        for e in &ag.editions {
+            println!("agy/{}: installed={} local={} latest={} update={} dir={}", e.id, e.installed, e.local_version, e.latest_version, e.update_available, e.default_dir);
+        }
+        let cl = build_inspect(&home, &tmp, "claude_desktop", false).unwrap();
+        for e in &cl.editions {
+            println!("claude_desktop/{}: installed={} local={} latest={} update={}", e.id, e.installed, e.local_version, e.latest_version, e.update_available);
+        }
+        let mut ok_count = 0;
+        let mut total_with_expect = 0;
+        std::thread::scope(|s| {
+            let home_ref = &home;
+            let handles: Vec<_> = APP_IDS.iter().flat_map(|app| editions_for(app).into_iter().map(|ed| (app.to_string(), ed))).map(|(app, ed)| { let h = home_ref; s.spawn(move || {
+                let v = fetch_latest_version(h, &app, &ed, false);
+                (app, ed.id, ed.method_label, v)
+            }) }).collect();
+            for h in handles {
+                let (app, eid, label, v) = h.join().unwrap();
+                if !label.contains("OMP") && !label.contains("脚本") {
+                    total_with_expect += 1;
+                }
+                match v {
+                    Ok(Some(ver)) => { println!("LATEST OK  {app}/{eid} = {ver}"); ok_count += 1; }
+                    Ok(None) => println!("LATEST N/A {app}/{eid}"),
+                    Err(e) => println!("LATEST ERR {app}/{eid} -> {e}"),
+                }
+            }
+        });
+        println!("latest resolved count = {ok_count}, expected non-omp ~ {total_with_expect}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_isolated_cli_install_smoke() {
+        let home = PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let data_dir = std::env::temp_dir().join(format!("evanone-data-test-{}", uuid::Uuid::new_v4()));
+        let base_dir = std::env::temp_dir().join(format!("evanone-install-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base_dir).unwrap();
+
+        // 1) Kimi 原生二进制安装到自定义目录（含空格与中文）
+        let kimi_dir = base_dir.join("kimi cli test");
+        let t1 = start_task_inner(home.clone(), data_dir.clone(), "kimi".into(), "cli".into(), kimi_dir.to_string_lossy().to_string(), "install".into(), false).unwrap();
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let snap = get_task_for_test(&t1.task_id);
+            if snap.status != "running" {
+                println!("KIMI status={} ver={} err={:?}", snap.status, snap.version_after, snap.error);
+                if snap.status == "error" { for l in snap.logs.iter().rev().take(20) { println!("  log: {l}"); } }
+                break;
+            }
+        }
+        let kimi_exe = kimi_dir.join("kimi.exe");
+        let kimi_exists = kimi_exe.is_file();
+        let (kc, kout) = if kimi_exists { run_process(&kimi_exe, &["--version".to_string()], None, &[], None, Duration::from_secs(20), &|_| {}).unwrap_or((-1, String::new())) } else { (-1, String::new()) };
+        println!("installed kimi --version: code={kc} out={}", kout.trim());
+
+        // 2) Npm Pi 安装（触发便携 Node 下载 + npm --prefix）
+        let pi_dir = base_dir.join("pi-cli");
+        let t2 = start_task_inner(home.clone(), data_dir.clone(), "pi".into(), "cli".into(), pi_dir.to_string_lossy().to_string(), "install".into(), true).unwrap();
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            let snap = get_task_for_test(&t2.task_id);
+            if snap.status != "running" {
+                println!("PI status={} ver={} err={:?}", snap.status, snap.version_after, snap.error);
+                if snap.status == "error" { for l in snap.logs.iter().rev().take(30) { println!("  log: {l}"); } }
+                break;
+            }
+        }
+        let ver_info = find_bin_in_dir(&pi_dir, "", "pi").map(|b| query_bin_version(&b, &home).unwrap_or_default()).unwrap_or_default();
+        println!("installed pi --version: {ver_info}");
+        assert!(!ver_info.is_empty());
+
+        // 清理 User PATH 中本次测试添加的目录（pi_dir、kimi_dir 与托管 Node 目录）
+        let managed_node_str = managed_node_dir(&data_dir).to_string_lossy().to_string();
+        let clean_ps = format!(
+            "$p = [Environment]::GetEnvironmentVariable('Path', 'User'); $bad = @({}, {}, {}); $parts = $p -split ';' | Where-Object {{ $s = $_.TrimEnd('\\'); -not ($bad | Where-Object {{ $s -ieq $_.TrimEnd('\\') }}) }}; [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User'); Write-Output 'CLEANED'",
+            ps_quote_single(&pi_dir.to_string_lossy()),
+            ps_quote_single(&kimi_dir.to_string_lossy()),
+            ps_quote_single(&managed_node_str)
+        );
+        let _ = run_ps_snippet(&clean_ps, Duration::from_secs(20));
+        let _ = fs::remove_dir_all(&base_dir);
+        let _ = fs::remove_dir_all(&data_dir);
+        println!("cleanup done");
+        assert!(kimi_exists && kc == 0, "kimi install failed");
+        assert!(!ver_info.is_empty(), "pi version query failed");
+    }
+
+    fn get_task_for_test(id: &str) -> ToolTaskSnapshot {
+        TASKS.lock().unwrap().get(id).unwrap().clone()
+    }
+
+    #[test]
+    fn npm_shim_entry_parser_works() {
+        let shim = r#"@IF EXIST "%~dp0\node.exe" ( "%~dp0\node.exe" "%~dp0\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js" %* )"#;
+        assert_eq!(extract_npm_entry_from_shim(shim).as_deref(), Some("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"));
+    }
+}
