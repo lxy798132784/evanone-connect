@@ -2,6 +2,7 @@ mod adapters;
 mod fsutil;
 mod model;
 mod net;
+mod presets;
 mod toolmgr;
 #[cfg(test)]
 mod tests;
@@ -37,12 +38,18 @@ fn error_plan(id: &str, msg: &str) -> TargetPlan {
 
 #[tauri::command]
 fn detect_targets(state: tauri::State<AppState>) -> Vec<TargetInfo> {
-    adapters::detect_all(&state.home)
+    adapters::detect_all_in(&state.home, Some(&state.data_dir))
 }
 
 #[tauri::command]
 fn fetch_models(key: String, settings: Settings) -> Result<ModelsResult, String> {
-    net::fetch_models(&settings.base_openai, &settings.base_anthropic, &key)
+    net::fetch_models(
+        &settings.base_openai,
+        &settings.base_anthropic,
+        &key,
+        &settings.models_url,
+        &settings.api_format,
+    )
 }
 
 #[tauri::command]
@@ -135,8 +142,9 @@ fn load_settings_impl(data_dir: &std::path::Path) -> Settings {
         .unwrap_or_default();
     if !s.remember_key {
         s.saved_key.clear();
+        s.thirdparty_key.clear();
     }
-    if s.login_mode != "account" {
+    if !matches!(s.login_mode.as_str(), "account" | "manual" | "thirdparty") {
         s.login_mode = "manual".into();
     }
     // 停用列表只保留仍在模型列表里的项
@@ -148,6 +156,10 @@ fn load_settings_impl(data_dir: &std::path::Path) -> Settings {
 fn save_settings_impl(data_dir: &std::path::Path, mut settings: Settings) -> Result<(), String> {
     if !settings.remember_key {
         settings.saved_key.clear();
+        settings.thirdparty_key.clear();
+    }
+    if !matches!(settings.login_mode.as_str(), "account" | "manual" | "thirdparty") {
+        settings.login_mode = "manual".into();
     }
     std::fs::create_dir_all(data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     let p = data_dir.join("settings.json");
@@ -499,7 +511,10 @@ pub fn run() {
             toolmgr::start_tool_install,
             toolmgr::get_tool_task,
             toolmgr::list_tool_tasks,
-            toolmgr::pick_install_dir
+            toolmgr::pick_install_dir,
+            toolmgr::uninstall_tool_app,
+            toolmgr::open_target_location,
+            presets::list_provider_presets
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

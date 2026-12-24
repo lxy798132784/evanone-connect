@@ -134,6 +134,23 @@ pub fn http_agent() -> Result<ureq::Agent, String> {
     Ok(b.build())
 }
 
+/// 供拉取供应商模型列表等 API JSON 请求使用：带系统代理与常规超时。
+pub fn json_http_agent() -> Result<ureq::Agent, String> {
+    let tls = native_tls::TlsConnector::new().map_err(|e| format!("初始化系统 TLS 失败：{e}"))?;
+    let mut b = ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(tls))
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .redirects(5)
+        .user_agent("EvanoneConnect/0.7");
+    if let Some(p) = system_proxy_url() {
+        if let Ok(proxy) = ureq::Proxy::new(&p) {
+            b = b.proxy(proxy);
+        }
+    }
+    Ok(b.build())
+}
+
 pub fn get_text(url: &str, timeout_secs: u64) -> Result<String, String> {
     let agent = http_agent()?;
     let mut last = String::new();
@@ -891,6 +908,86 @@ pub fn ensure_user_path(prepend_dirs: &[PathBuf], _append_dirs: &[PathBuf], log:
     for d in prepend_dirs {
         log(&format!("PATH 目录（非 Windows 仅记录）：{}", d.display()));
     }
+    Ok(())
+}
+
+/// 从用户 PATH 中精确移除指定目录项（忽略末尾斜杠与大小写），同时同步当前进程 PATH 并广播。
+/// 安全限制：拒绝空路径、盘符根目录与系统关键目录，避免误删系统 PATH。
+#[cfg(target_os = "windows")]
+pub fn remove_user_path_entries(dirs: &[PathBuf], log: &dyn Fn(&str)) -> Result<(), String> {
+    let targets: Vec<String> = dirs
+        .iter()
+        .map(|d| d.to_string_lossy().trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string())
+        .filter(|s| is_safe_path_removal(s))
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let cur_user = read_user_path_registry().unwrap_or_default();
+    let user_parts: Vec<String> = cur_user.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let new_parts: Vec<String> = user_parts
+        .iter()
+        .filter(|x| {
+            let nx = x.trim_end_matches('\\').trim_end_matches('/');
+            !targets.iter().any(|t| nx.eq_ignore_ascii_case(t))
+        })
+        .cloned()
+        .collect();
+    if new_parts.len() != user_parts.len() {
+        let removed = user_parts.len() - new_parts.len();
+        let new_user_path = new_parts.join(";");
+        // 优先保留原注册表值的 REG_EXPAND_SZ 类型，再广播环境变量变更
+        let write_res: Result<(), String> = (|| {
+            use winreg::enums::{HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_SZ};
+            use winreg::RegKey;
+            use winreg::types::ToRegValue;
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            let (k, _) = hkcu.create_subkey("Environment").map_err(|e| e.to_string())?;
+            let cur_t = k.get_raw_value("Path").map(|v| v.vtype).unwrap_or(REG_EXPAND_SZ);
+            let mut raw = new_user_path.to_reg_value();
+            raw.vtype = if cur_t == REG_SZ || cur_t == REG_EXPAND_SZ { cur_t } else { REG_EXPAND_SZ };
+            k.set_raw_value("Path", &raw).map_err(|e| e.to_string())?;
+            // 广播 WM_SETTINGCHANGE（让资源管理器与新开终端识别 PATH 变更）
+            let script = "$sig='[DllImport(\"user32.dll\",SetLastError=true,CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd,uint Msg,UIntPtr wParam,string lParam,uint fuFlags,uint uTimeout,out UIntPtr lpdwResult);'; $t=Add-Type -MemberDefinition $sig -Name W -Namespace N -PassThru; $r=[UIntPtr]::Zero; [void]$t::SendMessageTimeout([IntPtr]0xffff,0x1a,[UIntPtr]::Zero,'Environment',2,5000,[ref]$r); Write-Output 'OK'";
+            run_ps_snippet(script, Duration::from_secs(15)).map(|_| ())
+        })();
+        write_res?;
+        log(&format!("已从用户 PATH 移除 {removed} 个目录项"));
+
+        // 同步当前进程 PATH
+        let proc_path = std::env::var_os("PATH").map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        let proc_parts: Vec<String> = proc_path
+            .split(';')
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty())
+            .filter(|s| {
+                let nx = s.trim().trim_end_matches(['\\', '/']);
+                !targets.iter().any(|t| nx.eq_ignore_ascii_case(t))
+            })
+            .collect();
+        if let Ok(joined) = std::env::join_paths(proc_parts.iter().map(PathBuf::from)) {
+            std::env::set_var("PATH", joined);
+        }
+    }
+    Ok(())
+}
+
+fn is_safe_path_removal(s: &str) -> bool {
+    if s.is_empty() || s.len() < 10 {
+        return false;
+    }
+    let low = s.to_ascii_lowercase();
+    if low == "c:" || low == "d:" || low.ends_with(":\\windows") || low.ends_with(":\\windows\\system32") {
+        return false;
+    }
+    if low.ends_with("\\program files") || low.ends_with("\\program files (x86)") || low.contains("\\microsoft\\windowsapps") {
+        return false;
+    }
+    true
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn remove_user_path_entries(_dirs: &[PathBuf], _log: &dyn Fn(&str)) -> Result<(), String> {
     Ok(())
 }
 

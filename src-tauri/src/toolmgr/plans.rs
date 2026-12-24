@@ -521,10 +521,12 @@ pub fn zcode_desktop_link(html: &str) -> Result<(String, String), String> {
 
 #[derive(Clone, Debug)]
 pub struct RegApp {
+    pub key_name: String,
     pub display_name: String,
     pub version: String,
     pub install_location: String,
     pub uninstall_string: String,
+    pub quiet_uninstall_string: String,
     pub display_icon: String,
 }
 
@@ -541,7 +543,15 @@ pub fn read_uninstall_apps() -> Vec<RegApp> {
                     let get = |k: &str| -> String { sk.get_value::<String, _>(k).unwrap_or_default().trim().to_string() };
                     let dn = get("DisplayName");
                     if !dn.is_empty() {
-                        out.push(RegApp { display_name: dn, version: get("DisplayVersion"), install_location: get("InstallLocation"), uninstall_string: get("UninstallString"), display_icon: get("DisplayIcon") });
+                        out.push(RegApp {
+                            key_name: sub.clone(),
+                            display_name: dn,
+                            version: get("DisplayVersion"),
+                            install_location: get("InstallLocation"),
+                            uninstall_string: get("UninstallString"),
+                            quiet_uninstall_string: get("QuietUninstallString"),
+                            display_icon: get("DisplayIcon"),
+                        });
                     }
                 }
             }
@@ -597,11 +607,19 @@ pub fn desktop_reg_matches(app_id: &str, display_name: &str, uninstall_string: &
     }
 }
 
-/// 批量查询 MSIX Appx 包（一次 PowerShell 调用），返回 (Name, Version, InstallLocation)。
-pub fn query_appx_packages() -> Vec<(String, String, String)> {
+#[derive(Clone, Debug)]
+pub struct AppxInfo {
+    pub name: String,
+    pub full_name: String,
+    pub version: String,
+    pub install_location: String,
+}
+
+/// 批量查询 MSIX Appx 包（一次 PowerShell 调用）。只返回主应用包，排除 PrimaryRuntime 等运行时组件。
+pub fn query_appx_packages() -> Vec<AppxInfo> {
     #[cfg(target_os = "windows")]
     {
-        let script = "Get-AppxPackage | Where-Object { ($_.Name -eq 'AnthropicPBC.Claude' -or $_.Name -eq 'Claude' -or $_.Name -eq 'OpenAI.Codex' -or $_.Name -like '*ChatGPT*') } | Select-Object Name, Version, InstallLocation | ConvertTo-Json -Compress";
+        let script = "Get-AppxPackage | Where-Object { ($_.Name -eq 'AnthropicPBC.Claude' -or $_.Name -eq 'Claude' -or $_.Name -eq 'OpenAI.Codex' -or $_.Name -like '*ChatGPT*') -and $_.Name -notlike '*PrimaryRuntime*' } | Select-Object Name, PackageFullName, Version, InstallLocation | ConvertTo-Json -Compress";
         if let Ok((0, out)) = run_ps_snippet(script, Duration::from_secs(25)) {
             for line in out.lines().rev() {
                 let t = line.trim();
@@ -613,13 +631,13 @@ pub fn query_appx_packages() -> Vec<(String, String, String)> {
                         };
                         return arr
                             .into_iter()
-                            .map(|it| {
-                                (
-                                    it.get("Name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                                    it.get("Version").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                                    it.get("InstallLocation").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                                )
+                            .map(|it| AppxInfo {
+                                name: it.get("Name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                full_name: it.get("PackageFullName").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                version: it.get("Version").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                install_location: it.get("InstallLocation").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                             })
+                            .filter(|a| !a.name.is_empty() && !a.name.contains("PrimaryRuntime"))
                             .collect();
                     }
                 }
@@ -633,22 +651,28 @@ pub fn query_appx_packages() -> Vec<(String, String, String)> {
     }
 }
 
-pub fn find_msix_local(app_id: &str, appx: &[(String, String, String)]) -> Option<(String, String)> {
-    let candidates: Vec<&(String, String, String)> = appx
+pub fn msix_matches_app(app_id: &str, name: &str) -> bool {
+    if name.contains("PrimaryRuntime") {
+        return false;
+    }
+    match app_id {
+        "claude_desktop" => name == "AnthropicPBC.Claude" || name == "Claude",
+        "codex" => name == "OpenAI.Codex" || name.to_ascii_lowercase().contains("chatgpt"),
+        _ => false,
+    }
+}
+
+pub fn find_msix_all(app_id: &str, appx: &[AppxInfo]) -> Vec<AppxInfo> {
+    appx.iter().filter(|a| msix_matches_app(app_id, &a.name)).cloned().collect()
+}
+
+pub fn find_msix_local(app_id: &str, appx: &[AppxInfo]) -> Option<AppxInfo> {
+    let candidates = find_msix_all(app_id, appx);
+    candidates
         .iter()
-        .filter(|(name, _, _)| match app_id {
-            "claude_desktop" => name == "AnthropicPBC.Claude" || name == "Claude",
-            "codex" => name == "OpenAI.Codex" || (name.to_ascii_lowercase().contains("chatgpt") && !name.contains("PrimaryRuntime")),
-            _ => false,
-        })
-        .collect();
-    // 优先 AnthropicPBC.Claude（与 winget Anthropic.Claude 同编号体系）
-    let chosen = candidates
-        .iter()
-        .find(|(name, _, _)| name == "AnthropicPBC.Claude")
-        .copied()
-        .or_else(|| candidates.into_iter().next())?;
-    Some((chosen.1.clone(), chosen.2.clone()))
+        .find(|a| a.name == "AnthropicPBC.Claude")
+        .or_else(|| candidates.first())
+        .cloned()
 }
 
 /* ------------------------------ 本机已安装探测汇总 ------------------------------ */
@@ -662,7 +686,7 @@ pub struct LocalInstall {
 
 pub struct DetectCache {
     reg_apps: Vec<RegApp>,
-    appx: Vec<(String, String, String)>,
+    appx: Vec<AppxInfo>,
     file_version_cache: HashMap<String, String>,
 }
 
@@ -686,10 +710,18 @@ impl DetectCache {
     }
 
     pub fn detect_local(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf]) -> LocalInstall {
+        self.detect_local_impl(home, app_id, ed, recorded_dirs, true)
+    }
+
+    pub fn detect_local_fast(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf]) -> LocalInstall {
+        self.detect_local_impl(home, app_id, ed, recorded_dirs, false)
+    }
+
+    fn detect_local_impl(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf], probe_version: bool) -> LocalInstall {
         match &ed.method {
             MethodKind::WingetMsix { .. } => {
-                if let Some((ver, loc)) = find_msix_local(app_id, &self.appx) {
-                    return LocalInstall { installed: true, version: ver, install_dir: loc };
+                if let Some(a) = find_msix_local(app_id, &self.appx) {
+                    return LocalInstall { installed: true, version: a.version, install_dir: a.install_location };
                 }
                 return LocalInstall::default();
             }
@@ -771,7 +803,7 @@ impl DetectCache {
                         }
                     }
                 }
-                if version.is_empty() {
+                if version.is_empty() && probe_version {
                     version = query_bin_version(&bin, home).unwrap_or_default();
                 }
                 LocalInstall {

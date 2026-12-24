@@ -68,7 +68,7 @@ def main():
                 });
             })()"""))
             print("logos:", logo_res)
-            if not (logo_res["total"] == 20 and logo_res["withImg"] == 20 and logo_res["withEdit"] == 20 and not logo_res["broken"]):
+            if not (logo_res["total"] == 26 and logo_res["withImg"] == 26 and logo_res["withEdit"] == 26 and not logo_res["broken"]):
                 failures.append(f"logo check failed: {logo_res}")
             shot(p, "shot-custom-targets-dark.png")
 

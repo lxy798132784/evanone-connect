@@ -8,6 +8,7 @@ const BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: 
 const ADV_FIELDS = [
   "providerName", "codexModel", "baseAnthropic", "baseOpenai", "siteBase", "accUser",
   "claudeModel", "claudeOpus", "claudeSonnet", "claudeHaiku", "geminiModel",
+  "codexWireApi", "modelsUrl",
 ];
 const FALLBACK_SETTINGS = {
   provider_name: "Evanone",
@@ -19,6 +20,7 @@ const FALLBACK_SETTINGS = {
   claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "",
   codex_model: "", gemini_model: "", opencode_models: [], models: [], disabled_models: [],
   opencode_auth: "apiKey", remember_key: false, saved_key: "", target_overrides: {},
+  codex_wire_api: "responses", models_url: "", api_format: "openai", thirdparty_preset: "", thirdparty_key: "",
 };
 
 let settings = null;
@@ -34,7 +36,13 @@ let currentView = "connect";
 let modelQuery = "";
 let modelOnlyEnabled = false;
 let targetQuery = "";
-let targetFilter = "installed";
+let targetFilter = "all";
+let targetGroupFilter = "all";
+let providerPresets = [];
+let tpCategory = "all";
+let tpSelectedPreset = "";
+let fetchingModels = false;
+let keyAutoFetchTimer = null;
 let editorState = null;
 let installModalState = null;
 let installPollTimer = null;
@@ -43,9 +51,9 @@ const notifiedToolTasks = new Set();
 const knownToolTaskStatus = new Map();
 
 const VIEW_META = {
-  connect: { title: "连接 evanone", sub: "登录本站账号自动选择 Key，或直接粘贴已有 API Key", next: "models", nextLabel: "下一步：模型列表" },
+  connect: { title: "连接与 Key", sub: "账号登录本站、手动粘贴 Key（可接其他中转站）或选择第三方官方模板", next: "models", nextLabel: "下一步：模型列表" },
   models: { title: "模型列表", sub: "点选要导入的模型，未启用的模型不会写入目标客户端", next: "targets", nextLabel: "下一步：目标应用" },
-  targets: { title: "目标应用", sub: "自动识别本机客户端，支持一键安装与无感更新（区分桌面版与 CLI）", next: null, nextLabel: "" },
+  targets: { title: "目标应用", sub: "按厂商与开源分组展示 26 个独立版本：安装、更新、卸载与打开本地路径各自独立", next: null, nextLabel: "" },
   advanced: { title: "高级设置", sub: "自定义接口地址与默认模型映射，通常保持默认即可", next: "targets", nextLabel: "返回目标应用" },
   history: { title: "导入记录", sub: "每次导入自动生成备份事务，出现异常可一键回滚", next: "connect", nextLabel: "去配置 Key" },
 };
@@ -63,6 +71,7 @@ function switchView(name) {
   $$(".view-panel[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== name));
   $("#viewTitle").textContent = meta.title;
   $("#viewSub").textContent = meta.sub;
+  if (name === "connect") setMode(mode, true);
   const nextBtn = $("#nextStepBtn");
   if (nextBtn) {
     nextBtn.hidden = !meta.next;
@@ -85,15 +94,29 @@ function effectiveKey() {
     const k = account.loggedIn ? account.keys[account.keyIndex] : null;
     return k ? k.key : "";
   }
+  if (mode === "thirdparty") {
+    const tp = $("#tpKey");
+    return tp ? tp.value.trim() : "";
+  }
   return $("#key").value.trim();
 }
 
 /* ---------------- settings ---------------- */
 
+function setVals(ids, val) {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el && el.value !== val) el.value = val;
+  }
+}
+
 function fillSettings(s) {
-  $("#providerName").value = s.provider_name || "";
-  $("#baseAnthropic").value = s.base_anthropic || "";
-  $("#baseOpenai").value = s.base_openai || "";
+  setVals(["providerName", "tpProviderName"], s.provider_name || "");
+  setVals(["baseAnthropic", "mBaseAnthropic", "tpBaseAnthropic"], s.base_anthropic || "");
+  setVals(["baseOpenai", "mBaseOpenai", "tpBaseOpenai"], s.base_openai || "");
+  setVals(["modelsUrl", "tpModelsUrl"], s.models_url || "");
+  const wire = s.codex_wire_api === "chat" ? "chat" : "responses";
+  setVals(["codexWireApi", "tpWireApi"], wire);
   $("#siteBase").value = s.site_base || "";
   $("#accUser").value = s.username || "";
   $("#claudeModel").value = s.claude_model || "";
@@ -103,14 +126,19 @@ function fillSettings(s) {
   $("#codexModel").value = s.codex_model || "";
   $("#geminiModel").value = s.gemini_model || "";
   $("#rememberKey").checked = !!s.remember_key;
+  if ($("#tpRememberKey")) $("#tpRememberKey").checked = !!s.remember_key;
   if (s.remember_key && s.saved_key) $("#key").value = s.saved_key;
+  if (s.remember_key && s.thirdparty_key && $("#tpKey")) $("#tpKey").value = s.thirdparty_key;
 }
 
 function collectSettings() {
   const keyVal = $("#key").value.trim();
   const remember = $("#rememberKey").checked;
+  if (settings) {
+    if ($("#rememberKey")) $("#tpRememberKey").checked = remember;
+  }
   return {
-    provider_name: $("#providerName").value.trim() || "Evanone",
+    provider_name: $("#providerName").value.trim() || (settings && settings.provider_name) || "Evanone",
     base_anthropic: $("#baseAnthropic").value.trim() || "https://api.evanone.com",
     base_openai: $("#baseOpenai").value.trim() || "https://api.evanone.com/v1",
     site_base: $("#siteBase").value.trim() || "https://evanone.com",
@@ -129,6 +157,11 @@ function collectSettings() {
     remember_key: remember,
     saved_key: remember ? keyVal : "",
     target_overrides: (settings && settings.target_overrides) || {},
+    codex_wire_api: $("#codexWireApi").value === "chat" ? "chat" : "responses",
+    models_url: $("#modelsUrl").value.trim(),
+    api_format: (settings && settings.api_format) || "openai",
+    thirdparty_preset: (settings && settings.thirdparty_preset) || "",
+    thirdparty_key: $("#tpKey").value.trim(),
   };
 }
 
@@ -152,10 +185,21 @@ function scheduleSave() {
 /* ---------------- 模式切换 ---------------- */
 
 function setMode(m, silent = false) {
+  if (!["account", "manual", "thirdparty"].includes(m)) m = "manual";
   mode = m;
   $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
   $("#accountPane").hidden = m !== "account";
   $("#manualPane").hidden = m !== "manual";
+  if ($("#thirdPane")) $("#thirdPane").hidden = m !== "thirdparty";
+  const subText = m === "account"
+    ? "登录本站账号自动选择 Key，密码不会保存"
+    : m === "thirdparty"
+      ? "常见官方供应商模板一键接入，也可直接填写第三方站点地址与 Key"
+      : "手动粘贴 Key：默认本站 evanone，也可改为其他中转站或 OpenAI 兼容服务商接口地址";
+  if (currentView === "connect") {
+    if ($("#viewSub")) $("#viewSub").textContent = subText;
+    if ($("#viewTitle")) $("#viewTitle").textContent = m === "account" ? "账号登录本站" : m === "thirdparty" ? "第三方站点接入" : "手动粘贴 Key";
+  }
   if (!silent) {
     updateActionState();
     scheduleSave();
@@ -317,22 +361,25 @@ function renderModels(info) {
 async function fetchModels(auto = false) {
   const key = effectiveKey();
   if (!key) {
-    if (!auto) toast("请先填入 Key，或登录账号并选择 Key");
+    if (!auto) toast(mode === "thirdparty" ? "请先填入第三方站点 API Key" : "请先填入 Key，或登录账号并选择 Key");
     return;
   }
+  if (fetchingModels) return;
+  fetchingModels = true;
   const btn = $("#fetchModelsBtn");
-  if (btn.disabled) return;
+  const tpBtn = $("#tpFetchModelsBtn");
   btn.disabled = true;
   btn.textContent = "获取中…";
+  if (tpBtn) { tpBtn.disabled = true; tpBtn.textContent = "拉取中…"; }
   try {
-    const s = collectSettings();
-    const res = await invoke("fetch_models", { key, settings: s });
+    settings = collectSettings();
+    const res = await invoke("fetch_models", { key, settings });
     settings.models = res.models;
     disabledModels = new Set(Array.from(disabledModels).filter((m) => res.models.includes(m)));
     settings.disabled_models = Array.from(disabledModels);
     const pick = (re) => res.models.find((m) => re.test(m)) || res.models[0] || "";
-    if (!$("#claudeModel").value.trim()) $("#claudeModel").value = pick(/claude/i);
-    if (!$("#codexModel").value.trim()) $("#codexModel").value = pick(/gpt|codex|sol/i);
+    if (!$("#claudeModel").value.trim()) $("#claudeModel").value = pick(/claude|deepseek|kimi/i);
+    if (!$("#codexModel").value.trim()) $("#codexModel").value = pick(/gpt|codex|sol|deepseek/i);
     if (!$("#geminiModel").value.trim()) $("#geminiModel").value = pick(/gemini/i);
     renderModels({ source: res.source });
     settings = collectSettings();
@@ -343,9 +390,19 @@ async function fetchModels(auto = false) {
     toast("获取模型失败：" + msg.split("\n")[0]);
     renderModels();
   }
+  fetchingModels = false;
   btn.disabled = false;
   btn.textContent = "获取模型列表";
+  if (tpBtn) { tpBtn.disabled = false; tpBtn.textContent = "拉取模型列表"; }
   updateActionState();
+}
+
+function scheduleAutoFetchModels() {
+  clearTimeout(keyAutoFetchTimer);
+  keyAutoFetchTimer = setTimeout(() => {
+    const k = effectiveKey();
+    if (k && k.length >= 12 && !fetchingModels && !busy) fetchModels(true);
+  }, 1500);
 }
 
 /* ---------------- 目标应用 ---------------- */
@@ -387,8 +444,13 @@ function applyTargetFilter() {
     const inst = el.dataset.installed === "1";
     const isSel = selected.has(id);
     const byTab = targetFilter === "all" || (targetFilter === "installed" ? inst : isSel);
+    const byGroup = targetGroupFilter === "all" || el.dataset.group === targetGroupFilter;
     const byQuery = !q || (el.dataset.search || "").includes(q);
-    el.hidden = !(byTab && byQuery);
+    el.hidden = !(byTab && byGroup && byQuery);
+  });
+  $$("#targets .t-group").forEach((g) => {
+    const vis = $$(".target", g).some((c) => !c.hidden);
+    g.hidden = !vis;
   });
   $$("#targetFilter button").forEach((b) => b.classList.toggle("on", b.dataset.filter === targetFilter));
 }
@@ -396,59 +458,119 @@ function applyTargetFilter() {
 function renderTargets() {
   const wrap = $("#targets");
   wrap.innerHTML = "";
-  for (const t of targets.filter((x) => x.supported)) {
-    const el = document.createElement("div");
-    el.className = "target" + (selected.has(t.id) ? " on" : "") + (busy ? " disabled" : "");
-    el.dataset.id = t.id;
-    el.dataset.installed = t.installed ? "1" : "0";
-    el.dataset.search = (t.name + " " + t.id).toLowerCase();
-    const ovCfg = (settings && settings.target_overrides && settings.target_overrides[t.id]) || null;
-    const hasOv = !!(ovCfg && ovCfg.enabled);
-    el.title = `${t.description || t.name}\n默认写入：${t.path_hint || "-"}\n点卡片${selected.has(t.id) ? "取消选择" : "选择"}导入；点右上角铅笔按钮自定义写入位置与 JSON`;
-    const surfs = (t.surfaces || [])
-      .slice(0, 3)
-      .map((sf) => `<span class="surf ${sf.installed ? "on" : ""}">${esc(sf.name)}${sf.installed ? " ✓" : ""}</span>`)
-      .join("");
-    const logo = APP_LOGOS[t.id];
-    const mono = `<span class="t-mono"${logo ? ' style="display:none"' : ""}>${esc(monogram(t.name, t.id))}</span>`;
-    const avatar = logo
-      ? `<div class="t-avatar logo-tile"><img src="assets/logos/${esc(logo)}" alt="" loading="lazy" />${mono}</div>`
-      : `<div class="t-avatar">${mono}</div>`;
-    el.innerHTML =
-      avatar +
-      '<div class="t-main">' +
-      `<div class="t-row"><span class="t-name"></span>${hasOv ? '<span class="ov-pill" title="已启用自定义写入规则">自定义</span>' : ""}</div>` +
-      `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${t.installed ? "已安装" : "未安装 · 可预配置"}</div>` +
-      (surfs ? `<div class="t-surfaces">${surfs}</div>` : "") +
-      `<div class="t-actions">${toolCardActionsHtml(t)}</div>` +
-      "</div>" +
-      `<div class="t-side"><button type="button" class="t-edit${hasOv ? " on" : ""}" title="编辑写入位置与 JSON 内容" aria-label="编辑 ${esc(t.name)} 写入规则">${EDIT_SVG}</button><div class="t-check"></div></div>`;
-    $(".t-name", el).textContent = t.name;
-    const img = $(".t-avatar img", el);
-    if (img) {
-      img.addEventListener("error", () => {
-        img.style.display = "none";
-        const m = $(".t-mono", el);
-        if (m) m.style.display = "flex";
-      });
+  const supported = targets.filter((x) => x.supported);
+
+  const groups = [];
+  const groupMap = new Map();
+  for (const t of supported) {
+    const key = t.group || "other";
+    if (!groupMap.has(key)) {
+      const g = { key, name: t.group_name || key, order: Number(t.group_order ?? 50), items: [] };
+      groupMap.set(key, g);
+      groups.push(g);
     }
-    el.addEventListener("click", () => {
-      if (busy) return;
-      if (selected.has(t.id)) selected.delete(t.id);
-      else selected.add(t.id);
+    groupMap.get(key).items.push(t);
+  }
+  groups.sort((a, b) => a.order - b.order);
+
+  // 分组筛选下拉框：分组集合变化时才重建 options，避免下拉展开时被刷新打断
+  const selGroup = $("#targetGroupFilter");
+  if (selGroup) {
+    const sig = groups.map((g) => g.key + ":" + g.name).join("|");
+    if (wrap.dataset.gsig !== sig) {
+      wrap.dataset.gsig = sig;
+      selGroup.innerHTML = '<option value="all">全部厂商分组</option>' +
+        groups.map((g) => `<option value="${esc(g.key)}">${esc(g.name)}（${g.items.length}）</option>`).join("");
+    }
+    selGroup.value = targetGroupFilter;
+    if (selGroup.value !== targetGroupFilter) {
+      targetGroupFilter = "all";
+      selGroup.value = "all";
+    }
+  }
+
+  for (const g of groups) {
+    const gEl = document.createElement("div");
+    gEl.className = "t-group";
+    gEl.dataset.group = g.key;
+    const instInGroup = g.items.filter((x) => x.installed).length;
+    const head = document.createElement("div");
+    head.className = "t-group-head";
+    head.innerHTML =
+      `<div class="t-group-title"><span class="t-group-bar"></span><span>${esc(g.name)}</span><span class="t-group-count">已装 ${instInGroup} / 共 ${g.items.length}</span></div>` +
+      '<div class="t-group-ops"><button type="button" class="mini g-sel-all">全选本组</button><button type="button" class="mini g-sel-none">取消本组</button></div>';
+    const grid = document.createElement("div");
+    grid.className = "t-grid";
+    gEl.appendChild(head);
+    gEl.appendChild(grid);
+
+    $(".g-sel-all", head).addEventListener("click", (e) => {
+      e.stopPropagation();
+      for (const item of g.items) selected.add(item.id);
       renderTargets();
     });
-    $(".t-edit", el).addEventListener("click", (e) => {
+    $(".g-sel-none", head).addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!busy) openTargetEditor(t.id);
+      for (const item of g.items) selected.delete(item.id);
+      renderTargets();
     });
-    const installBtn = $(".t-install", el);
-    if (installBtn) installBtn.addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "install"); });
-    const updateBtn = $(".t-update", el);
-    if (updateBtn) updateBtn.addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "update"); });
-    const viewTaskBtn = $(".t-view-task", el);
-    if (viewTaskBtn) viewTaskBtn.addEventListener("click", (e) => { e.stopPropagation(); openRunningTaskModal(t.id); });
-    wrap.appendChild(el);
+
+    for (const t of g.items) {
+      const el = document.createElement("div");
+      el.className = "target" + (selected.has(t.id) ? " on" : "") + (busy ? " disabled" : "");
+      el.dataset.id = t.id;
+      el.dataset.group = g.key;
+      el.dataset.installed = t.installed ? "1" : "0";
+      el.dataset.search = (t.name + " " + t.id + " " + (t.badge || "") + " " + (g.name || "")).toLowerCase();
+      const ovCfg = (settings && settings.target_overrides && settings.target_overrides[t.id]) || null;
+      const hasOv = !!(ovCfg && ovCfg.enabled);
+      el.title = `${t.description || t.name}\n默认写入：${t.path_hint || "-"}\n点卡片${selected.has(t.id) ? "取消选择" : "选择"}导入；点右上角铅笔按钮自定义写入位置与 JSON`;
+      const badge = t.badge || (t.kind === "desktop" ? "桌面版" : "CLI");
+      const surfs = `<span class="surf ${t.installed ? "on" : ""}">${esc(badge)}</span>`;
+      const logo = t.logo || APP_LOGOS[t.id] || APP_LOGOS[t.app_id];
+      const mono = `<span class="t-mono"${logo ? ' style="display:none"' : ""}>${esc(monogram(t.name, t.id))}</span>`;
+      const avatar = logo
+        ? `<div class="t-avatar logo-tile"><img src="assets/logos/${esc(logo)}" alt="" loading="lazy" />${mono}</div>`
+        : `<div class="t-avatar">${mono}</div>`;
+      el.innerHTML =
+        avatar +
+        '<div class="t-main">' +
+        `<div class="t-row"><span class="t-name"></span>${hasOv ? '<span class="ov-pill" title="已启用自定义写入规则">自定义</span>' : ""}</div>` +
+        `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${t.installed ? "已安装" : "未安装 · 可预配置"}</div>` +
+        `<div class="t-surfaces">${surfs}</div>` +
+        `<div class="t-actions">${toolCardActionsHtml(t)}</div>` +
+        cardRunningProgressHtml(t) +
+        "</div>" +
+        `<div class="t-side"><button type="button" class="t-edit${hasOv ? " on" : ""}" title="编辑写入位置与 JSON 内容" aria-label="编辑 ${esc(t.name)} 写入规则">${EDIT_SVG}</button><div class="t-check"></div></div>`;
+      $(".t-name", el).textContent = t.name;
+      const img = $(".t-avatar img", el);
+      if (img) {
+        img.addEventListener("error", () => {
+          img.style.display = "none";
+          const m = $(".t-mono", el);
+          if (m) m.style.display = "flex";
+        });
+      }
+      el.addEventListener("click", (e) => {
+        if (busy) return;
+        if (e.target.closest("button, a, input, select")) return;
+        if (selected.has(t.id)) selected.delete(t.id);
+        else selected.add(t.id);
+        renderTargets();
+      });
+      $(".t-edit", el).addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!busy) openTargetEditor(t.id);
+      });
+      $(".t-install", el).addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "install"); });
+      $(".t-update", el).addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "update"); });
+      $(".t-uninstall", el).addEventListener("click", (e) => { e.stopPropagation(); openUninstallModal(t.id); });
+      $(".t-open-path", el).addEventListener("click", (e) => { e.stopPropagation(); openLocalPath(t.id); });
+      const viewTaskBtn = $(".t-view-task", el);
+      if (viewTaskBtn) viewTaskBtn.addEventListener("click", (e) => { e.stopPropagation(); openRunningTaskModal(t.id); });
+      grid.appendChild(el);
+    }
+    wrap.appendChild(gEl);
   }
 
   const planned = targets.filter((x) => !x.supported);
@@ -460,15 +582,14 @@ function renderTargets() {
         .join("")
     : "";
 
-  const supported = targets.filter((x) => x.supported);
   const installed = supported.filter((x) => x.installed).length;
   const tfAll = $("#tfAll"), tfInst = $("#tfInstalled"), tfSel = $("#tfSelected");
   if (tfAll) tfAll.textContent = supported.length;
   if (tfInst) tfInst.textContent = installed;
   if (tfSel) tfSel.textContent = selected.size;
   $("#detectInfo").textContent = installed
-    ? `已在本机检测到 ${installed} / ${supported.length} 个客户端（CLI / 桌面版自动识别）`
-    : "本机未检测到已安装的应用，仍可预配置";
+    ? `共 ${supported.length} 个独立版本 · 本机检测到 ${installed} 个已安装版本（按厂商 / 开源组分组）`
+    : `共 ${supported.length} 个独立版本 · 本机未检测到已安装应用，仍可预配置或直接点「安装」`;
 
   applyTargetFilter();
   updateActionState();
@@ -719,6 +840,7 @@ const OV_VARS = [
   ["{{claude_model}}", "Claude 模型"],
   ["{{codex_model}}", "Codex 模型"],
   ["{{gemini_model}}", "Gemini 模型"],
+  ["{{codex_wire_api}}", "Codex 协议"],
 ];
 const OV_BADGE = { create: "新建", modify: "修改", unchanged: "无变化", db: "写数据库" };
 
@@ -1047,7 +1169,7 @@ async function openTargetEditor(id) {
 
   $("#modalBody").innerHTML =
     `<div class="ov-top-bar">
-      <div class="ov-logo-box"><img src="assets/logos/${esc(APP_LOGOS[id] || "claude_code.svg")}" alt="" /></div>
+      <div class="ov-logo-box"><img src="assets/logos/${esc(t.logo || APP_LOGOS[id] || "claude_code.svg")}" alt="" /></div>
       <div class="ov-top-text">
         <div class="ov-top-title">写入规则编辑 <span class="ov-state-pill" id="ovModePill">自定义模式</span></div>
         <div class="ov-top-sub">路径支持 ~ 和 %LOCALAPPDATA%；「整文件写入」直接写入下方完整内容，「片段合并」把下方字段合并进原文件（合并时字段值设为 null 可删除该字段）。</div>
@@ -1191,8 +1313,18 @@ async function init() {
   if (!settings) settings = { ...FALLBACK_SETTINGS };
   disabledModels = new Set(settings.disabled_models || []);
   fillSettings(settings);
-  setMode(settings.login_mode === "account" ? "account" : "manual", true);
+  setMode(["account", "manual", "thirdparty"].includes(settings.login_mode) ? settings.login_mode : "manual", true);
   renderModels();
+
+  try {
+    const list = await invoke("list_provider_presets");
+    if (Array.isArray(list)) providerPresets = list;
+  } catch (e) {
+    providerPresets = [];
+  }
+  tpSelectedPreset = settings.thirdparty_preset || "";
+  renderPresetLibrary();
+  if (tpSelectedPreset) renderPresetMeta(providerPresets.find((p) => p.id === tpSelectedPreset));
 
   try {
     targets = await invoke("detect_targets");
@@ -1266,6 +1398,11 @@ async function init() {
       applyTargetFilter();
     })
   );
+  const groupSel = $("#targetGroupFilter");
+  if (groupSel) groupSel.addEventListener("change", () => {
+    targetGroupFilter = groupSel.value || "all";
+    applyTargetFilter();
+  });
   $("#selectInstalled").addEventListener("click", () => {
     for (const t of targets) if (t.supported && t.installed) selected.add(t.id);
     renderTargets();
@@ -1278,6 +1415,7 @@ async function init() {
   $("#key").addEventListener("input", () => {
     updateActionState();
     scheduleSave();
+    scheduleAutoFetchModels();
   });
   $("#toggleKey").addEventListener("click", () => {
     const el = $("#key");
@@ -1285,7 +1423,11 @@ async function init() {
     el.type = show ? "text" : "password";
     $("#toggleKey").textContent = show ? "隐藏" : "显示";
   });
-  $("#rememberKey").addEventListener("change", scheduleSave);
+  $("#rememberKey").addEventListener("change", () => {
+    if ($("#tpRememberKey")) $("#tpRememberKey").checked = $("#rememberKey").checked;
+    scheduleSave();
+  });
+  bindConnectionInputs();
   for (const id of ADV_FIELDS) {
     const el = document.getElementById(id);
     if (el) el.addEventListener("input", scheduleSave);
@@ -1347,25 +1489,401 @@ init();
 })();
 
 
-/* ---------------- 一键安装 / 无感更新（Desktop 与 CLI 区分 + 自定义目录 + 后台任务） ---------------- */
+/* ---------------- 第三方站点模板库与接口地址同步 ---------------- */
+
+function deriveAnthropicBase(openaiUrl) {
+  let b = String(openaiUrl || "").trim().replace(/\/+$/, "");
+  if (!b) return "";
+  for (const suf of ["/chat/completions", "/responses", "/messages"]) {
+    if (b.toLowerCase().endsWith(suf)) b = b.slice(0, b.length - suf.length).replace(/\/+$/, "");
+  }
+  if (b.endsWith("/v1")) b = b.slice(0, -3);
+  return b;
+}
+
+function clearPresetHighlightForManualUrl() {
+  tpSelectedPreset = "";
+  if (settings) settings.thirdparty_preset = "";
+  $$("#tpPresetGrid .tp-card").forEach((c) => c.classList.toggle("on", false));
+}
+
+function bindConnectionInputs() {
+  const groups = [
+    { ids: ["baseOpenai", "mBaseOpenai", "tpBaseOpenai"], key: "base_openai", url: true },
+    { ids: ["baseAnthropic", "mBaseAnthropic", "tpBaseAnthropic"], key: "base_anthropic", url: true },
+    { ids: ["providerName", "tpProviderName"], key: "provider_name", url: false },
+    { ids: ["modelsUrl", "tpModelsUrl"], key: "models_url", url: false },
+  ];
+  for (const g of groups) {
+    for (const id of g.ids) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.addEventListener("input", () => {
+        setVals(g.ids, el.value);
+        if (settings) settings[g.key] = el.value.trim();
+        if (g.url) clearPresetHighlightForManualUrl();
+        scheduleSave();
+        updateActionState();
+      });
+    }
+  }
+  const wireIds = ["codexWireApi", "tpWireApi"];
+  const onWire = (src) => {
+    const v = src.value === "chat" ? "chat" : "responses";
+    setVals(wireIds, v);
+    if (settings) settings.codex_wire_api = v;
+    scheduleSave();
+  };
+  wireIds.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("change", (e) => onWire(e.target));
+    el.addEventListener("input", (e) => onWire(e.target));
+  });
+
+  const doDerive = () => {
+    const d = deriveAnthropicBase($("#baseOpenai").value);
+    if (!d) { toast("请先填写 OpenAI 接口地址"); return; }
+    setVals(["baseAnthropic", "mBaseAnthropic", "tpBaseAnthropic"], d);
+    if (settings) settings.base_anthropic = d;
+    scheduleSave();
+    toast("已推导 Anthropic 接口地址：" + d);
+  };
+  $("#mDeriveAnthropic").addEventListener("click", doDerive);
+  $("#tpDeriveAnthropic").addEventListener("click", doDerive);
+
+  $("#mResetEvanone").addEventListener("click", () => {
+    if (!settings) settings = { ...FALLBACK_SETTINGS };
+    settings.base_anthropic = "https://api.evanone.com";
+    settings.base_openai = "https://api.evanone.com/v1";
+    settings.provider_name = "Evanone";
+    settings.models_url = "";
+    settings.api_format = "openai";
+    settings.codex_wire_api = "responses";
+    settings.thirdparty_preset = "";
+    tpSelectedPreset = "";
+    setVals(["baseAnthropic", "mBaseAnthropic", "tpBaseAnthropic"], settings.base_anthropic);
+    setVals(["baseOpenai", "mBaseOpenai", "tpBaseOpenai"], settings.base_openai);
+    setVals(["providerName", "tpProviderName"], settings.provider_name);
+    setVals(["modelsUrl", "tpModelsUrl"], "");
+    setVals(["codexWireApi", "tpWireApi"], "responses");
+    renderPresetLibrary();
+    renderPresetMeta(null);
+    scheduleSave();
+    toast("已恢复 evanone 本站默认接口地址");
+  });
+
+  $("#tpKey").addEventListener("input", () => {
+    updateActionState();
+    scheduleSave();
+    scheduleAutoFetchModels();
+  });
+  $("#toggleTpKey").addEventListener("click", () => {
+    const el = $("#tpKey");
+    const show = el.type === "password";
+    el.type = show ? "text" : "password";
+    $("#toggleTpKey").textContent = show ? "隐藏" : "显示";
+  });
+  $("#tpRememberKey").addEventListener("change", () => {
+    $("#rememberKey").checked = $("#tpRememberKey").checked;
+    scheduleSave();
+  });
+  $("#tpFetchModelsBtn").addEventListener("click", () => fetchModels(false));
+  $("#tpOpenSiteBtn").addEventListener("click", () => {
+    const u = $("#tpOpenSiteBtn").dataset.url || "";
+    openExternalUrl(u);
+  });
+}
+
+async function openExternalUrl(url) {
+  const u = String(url || "").trim();
+  if (!/^https?:\/\//i.test(u)) {
+    toast("链接不合法（只允许 http / https）");
+    return;
+  }
+  try {
+    await invoke("open_external", { url: u });
+  } catch (e) {
+    toast("打开浏览器失败：" + String(e).replace(/^Error:\s*/, ""));
+  }
+}
+
+function renderPresetLibrary() {
+  const catBar = $("#tpCatBar");
+  const grid = $("#tpPresetGrid");
+  if (!catBar || !grid) return;
+  const cats = [{ key: "all", label: "全部" }];
+  const seen = new Set(["all"]);
+  for (const p of providerPresets) {
+    if (!seen.has(p.category)) {
+      seen.add(p.category);
+      cats.push({ key: p.category, label: p.category_label || p.category });
+    }
+  }
+  catBar.innerHTML = cats
+    .map((c) => `<button type="button" class="chip-btn tp-cat-btn${tpCategory === c.key ? " on" : ""}" data-tpcat="${esc(c.key)}">${esc(c.label)}</button>`)
+    .join("");
+  $$(".tp-cat-btn", catBar).forEach((b) =>
+    b.addEventListener("click", () => {
+      tpCategory = b.dataset.tpcat || "all";
+      renderPresetLibrary();
+    })
+  );
+
+  const list = providerPresets.filter((p) => tpCategory === "all" || p.category === tpCategory);
+  grid.innerHTML = list.length
+    ? list
+        .map((p) => {
+          const m0 = (p.model_list && p.model_list[0]) || p.codex_model || p.claude_model || "自定义模型";
+          return `<button type="button" class="tp-card${tpSelectedPreset === p.id ? " on" : ""}" data-pid="${esc(p.id)}" title="${esc(p.note || p.name)}">
+            <div class="tp-card-top"><span class="tp-card-name">${esc(p.name)}</span><span class="tp-card-tag">${esc(p.region_tag || p.category_label || "")}</span></div>
+            <div class="tp-card-meta">${esc(p.protocol_label || "OpenAI 兼容")}</div>
+            <div class="tp-card-models">${esc(m0)}</div>
+          </button>`;
+        })
+        .join("")
+    : '<div class="models-empty">未加载到预设模板（后端 list_provider_presets 未返回数据），仍可在下方直接填写地址与 Key。</div>';
+  $$(".tp-card", grid).forEach((b) => b.addEventListener("click", () => applyProviderPreset(b.dataset.pid)));
+  const cnt = $("#tpPresetCount");
+  if (cnt) cnt.textContent = `${providerPresets.length} 个模板`;
+}
+
+function renderPresetMeta(p) {
+  const openBtn = $("#tpOpenSiteBtn");
+  if (!p) {
+    $("#tpSelectedTitle").textContent = "自定义第三方接入参数";
+    $("#tpSelectedSub").textContent = "直接填写接口地址、Codex 协议与 API Key；点击上方模板卡片可一键填入推荐配置。";
+    $("#tpPresetNote").textContent = "提示：Codex 26.901+ 官方已移除 wire_api = chat 支持；纯 Chat 上游模板若选 chat 仅建议在支持 chat 的旧版 Codex CLI 中使用。";
+    openBtn.hidden = true;
+    openBtn.dataset.url = "";
+    return;
+  }
+  $("#tpSelectedTitle").textContent = p.name;
+  const modelsTxt = (p.model_list || []).slice(0, 4).join("、");
+  $("#tpSelectedSub").textContent = `${p.category_label} · ${p.protocol_label} · Codex 协议 ${p.wire_api}${modelsTxt ? " · 预置模型：" + modelsTxt : ""}`;
+  const wireNote = p.wire_api === "chat"
+    ? "\n注意：该模板 Codex 使用 wire_api = chat。新版 Codex（26.901+）已移除 chat 支持，请确认目标 Codex 版本兼容，或在下拉框改为 responses。"
+    : "";
+  $("#tpPresetNote").textContent = (p.note || "") + wireNote + "\nKey 输入提示：" + (p.key_placeholder || "sk-...") + (modelsTxt ? "；推荐模型：" + modelsTxt : "");
+  const url = p.api_key_url || p.website_url || "";
+  openBtn.hidden = !url;
+  openBtn.dataset.url = url;
+}
+
+function applyProviderPreset(id, silent = false) {
+  const p = providerPresets.find((x) => x.id === id);
+  if (!p) {
+    if (!silent) toast("模板尚未加载完成，请稍候再试");
+    return;
+  }
+  if (!settings) settings = { ...FALLBACK_SETTINGS };
+  tpSelectedPreset = p.id;
+  const openAiBase = p.base_openai || "";
+  const anthBase = p.base_anthropic || deriveAnthropicBase(openAiBase);
+  const modelsUrl = p.models_url || "";
+  const wire = p.wire_api === "chat" ? "chat" : "responses";
+
+  settings.provider_name = p.name || p.id;
+  settings.base_openai = openAiBase || "https://api.evanone.com/v1";
+  settings.base_anthropic = anthBase || "https://api.evanone.com";
+  settings.models_url = modelsUrl;
+  settings.api_format = p.api_format || "openai";
+  settings.codex_wire_api = wire;
+  settings.thirdparty_preset = p.id;
+
+  setVals(["providerName", "tpProviderName"], settings.provider_name);
+  setVals(["baseOpenai", "mBaseOpenai", "tpBaseOpenai"], settings.base_openai);
+  setVals(["baseAnthropic", "mBaseAnthropic", "tpBaseAnthropic"], settings.base_anthropic);
+  setVals(["modelsUrl", "tpModelsUrl"], settings.models_url);
+  setVals(["codexWireApi", "tpWireApi"], wire);
+  $("#claudeModel").value = p.claude_model || "";
+  $("#claudeSonnet").value = p.claude_sonnet || p.claude_model || "";
+  $("#claudeOpus").value = p.claude_opus || "";
+  $("#claudeHaiku").value = p.claude_haiku || "";
+  $("#codexModel").value = p.codex_model || "";
+  $("#geminiModel").value = p.gemini_model || "";
+  if (p.key_placeholder && !$("#tpKey").value.trim()) $("#tpKey").placeholder = "粘贴 Key（如 " + p.key_placeholder + "）";
+
+  // 预置常用模型作为兜底；填入 Key 后拉取真实列表会覆盖它
+  settings.models = Array.isArray(p.model_list) ? Array.from(new Set(p.model_list)) : [];
+  disabledModels = new Set();
+  settings.disabled_models = [];
+  renderModels(settings.models.length ? { source: "模板预置常用模型" } : undefined);
+
+  renderPresetLibrary();
+  renderPresetMeta(p);
+  scheduleSave();
+  updateActionState();
+  if (!silent) toast(`已应用「${p.name}」模板` + (effectiveKey() ? "，正在拉取最新模型…" : "，请粘贴 API Key"));
+  if (effectiveKey()) fetchModels(true);
+}
+
+/* ---------------- 四按钮独立版本卡片：安装 / 更新 / 卸载 / 打开本地路径 ---------------- */
+
+function taskMatchesCard(task, t) {
+  if (!task || !t) return false;
+  if (t.app_id && t.edition_id) return task.app_id === t.app_id && task.edition_id === t.edition_id;
+  return task.app_id === t.id;
+}
+
+function runningTaskForCard(t) {
+  return toolTasks.find((x) => x.status === "running" && taskMatchesCard(x, t)) || null;
+}
+
+function cardIdForTask(snap) {
+  if (!snap) return "";
+  const t = targets.find((x) => (snap.app_id && snap.edition_id && x.app_id === snap.app_id && x.edition_id === snap.edition_id) || (!x.app_id && x.id === snap.app_id));
+  return t ? t.id : "";
+}
+
+function toolModeVerb(m) {
+  return m === "uninstall" ? "卸载" : m === "update" ? "更新" : "安装";
+}
+
+function actBtnHtml(cls, label, show, disabled, title) {
+  return `<button type="button" class="t-act ${cls}"${show ? "" : " hidden"}${disabled ? " disabled" : ""} title="${esc(title)}">${esc(label)}</button>`;
+}
 
 function toolCardActionsHtml(t) {
-  const running = toolTasks.find((x) => x.app_id === t.id && x.status === "running");
+  const running = runningTaskForCard(t);
+  let h = "";
   if (running) {
-    return `<button type="button" class="t-act t-running" disabled title="${esc(running.edition_label)}：${esc(running.stage)}（点击查看进度）">${running.percent > 0 ? Math.round(running.percent) + "%" : "安装中"}</button>` +
-      `<button type="button" class="t-act t-view-task">查看进度</button>`;
+    // 运行中：已安装时「安装」隐藏、「更新」禁用；未安装时「安装」显示但禁用；「卸载」与「打开本地路径」均禁用；额外给「查看进度」
+    h += actBtnHtml("t-install", "安装", !t.installed, true, "正在执行任务，暂不能重复安装");
+    h += actBtnHtml("t-update", "更新", !!t.installed, true, "正在执行任务，请稍候");
+    h += actBtnHtml("t-uninstall", "卸载", true, true, "正在执行任务，暂不能卸载");
+    h += actBtnHtml("t-open-path", "打开本地路径", true, true, "正在执行任务，请稍候");
+    const pct = Math.max(1, Math.round(Number(running.percent || 0)));
+    h += `<button type="button" class="t-act t-view-task" title="${esc(toolModeVerb(running.mode))}中（${pct}%）：点击查看实时进度">查看进度</button>`;
+    return h;
   }
-  let h = `<button type="button" class="t-act t-install" title="选择 Desktop / CLI 版本与安装目录，静默安装最新版">安装</button>`;
-  if (t.installed) h += `<button type="button" class="t-act t-update" title="无感更新已安装的应用到最新版本">更新</button>`;
+  if (!t.installed) {
+    h += actBtnHtml("t-install", "安装", true, false, "打开安装弹窗，安装此独立版本的最新版");
+    h += actBtnHtml("t-update", "更新", false, false, "未安装时无需更新");
+    h += actBtnHtml("t-uninstall", "卸载", true, true, "当前未安装此版本");
+    h += actBtnHtml("t-open-path", "打开本地路径", true, true, "安装后可打开本地目录");
+  } else {
+    h += actBtnHtml("t-install", "安装", false, false, "已安装");
+    h += actBtnHtml("t-update", "更新", true, false, "无感更新此独立版本到官方最新版");
+    h += actBtnHtml("t-uninstall", "卸载", true, false, "卸载程序本体（保留个人配置与历史）");
+    h += actBtnHtml("t-open-path", "打开本地路径", true, false, "在资源管理器中打开安装目录或配置目录");
+  }
   return h;
 }
 
-// 运行中卡片点击「查看进度」打开弹窗并跟踪正在运行的任务
-function openRunningTaskModal(appId) {
-  const run = toolTasks.filter((x) => x.app_id === appId && x.status === "running").pop();
-  openInstallModal(appId, "install").then(() => {
-    if (run && installModalState && installModalState.appId === appId) attachModalToTask(run);
+function cardRunningProgressHtml(t) {
+  const r = runningTaskForCard(t);
+  if (!r) return "";
+  const pct = Math.max(1, Math.min(100, Number(r.percent || 0)));
+  return `<div class="t-card-progress" data-task="${esc(r.task_id)}"><span class="t-cp-pct">${Math.round(pct)}%</span><div class="t-card-bar"><div class="t-card-bar-fill" style="width:${pct}%"></div></div><span class="t-cp-stage">${esc(r.stage || toolModeVerb(r.mode))}</span></div>`;
+}
+
+function updateInlineCardProgress(snap) {
+  if (!snap) return;
+  const card = $(`#targets .target[data-id="${CSS.escape(cardIdForTask(snap))}"]`);
+  const bar = card && $(".t-card-bar-fill", card);
+  if (card && bar) {
+    bar.style.width = Math.max(1, Number(snap.percent || 0)) + "%";
+    const pct = $(".t-cp-pct", card);
+    if (pct) pct.textContent = Math.round(Number(snap.percent || 0)) + "%";
+    const st = $(".t-cp-stage", card);
+    if (st) st.textContent = snap.stage || "";
+  }
+}
+
+async function openLocalPath(targetId) {
+  try {
+    const dir = await invoke("open_target_location", { targetId });
+    toast("已打开本地目录：" + dir);
+  } catch (e) {
+    toast("打开本地路径失败：" + String(e).replace(/^Error:\s*/, ""));
+  }
+}
+
+function openUninstallModal(targetId) {
+  const t = targets.find((x) => x.id === targetId);
+  if (!t) return;
+  if (!t.installed) {
+    toast(`${t.name} 当前未安装，无需卸载`);
+    return;
+  }
+  openModal({
+    title: `卸载应用 · ${t.name}`,
+    sub: "只卸载程序本体，保留你的个人配置、模型与历史数据",
+    body:
+      `<div class="un-box"><div class="un-title">确认卸载「${esc(t.name)}」（${esc(t.badge || "")}）？</div>` +
+      '<ul class="un-list">' +
+      "<li>将运行该版本的官方/包管理卸载流程，只移除程序文件与启动器。</li>" +
+      "<li><strong>不会删除配置文件</strong>（如 " + esc(t.path_hint || "用户配置目录") + "）与你的 API 配置；如需彻底清理可自行删除。</li>" +
+      "<li>卸载前请先关闭正在运行的该应用；若弹出系统 UAC 权限确认框，请点击「是」。</li>" +
+      "</ul></div>" +
+      `<div class="un-kv"><span>当前写入配置</span><b>${esc(t.path_hint || "-")}</b><span>程序位置</span><b>${esc(t.install_dir || "Windows 系统应用目录")}</b></div>` +
+      '<div id="unStartErr" class="im-err-box" style="margin-top:12px" hidden></div>',
+    buttons: [
+      { label: "取消", cls: "btn", onClick: closeModal },
+      {
+        label: "确认卸载（保留配置）",
+        cls: "btn danger",
+        onClick: () => startUninstallFlow(t),
+      },
+    ],
   });
+}
+
+async function startUninstallFlow(t) {
+  const okBtn = $$("#modalFoot button").find((b) => b.textContent.includes("确认卸载"));
+  if (okBtn) { okBtn.disabled = true; okBtn.textContent = "正在启动卸载…"; }
+  try {
+    const snap = await invoke("uninstall_tool_app", { targetId: t.id });
+    knownToolTaskStatus.set(snap.task_id, "running");
+    installModalState = {
+      targetId: t.id, appId: t.app_id || t.id, editionId: t.edition_id || "",
+      name: t.name, logo: t.logo, mode: "uninstall",
+      phase: "progress", taskId: null, lastTask: null, startError: "",
+    };
+    attachModalToTask(snap);
+  } catch (e) {
+    const msg = String(e).replace(/^Error:\s*/, "");
+    const box = $("#unStartErr");
+    if (box) { box.hidden = false; box.textContent = "无法开始卸载：" + msg; }
+    if (okBtn) { okBtn.disabled = false; okBtn.textContent = "确认卸载（保留配置）"; }
+    toast("启动卸载失败：" + msg.split("\n")[0]);
+  }
+}
+
+async function retryUninstallFlow(targetId) {
+  try {
+    const snap = await invoke("uninstall_tool_app", { targetId });
+    knownToolTaskStatus.set(snap.task_id, "running");
+    installModalState = {
+      targetId: snap && targetId, appId: snap.app_id, editionId: snap.edition_id,
+      name: (targets.find((x) => x.id === targetId) || {}).name || snap.edition_label,
+      mode: "uninstall", phase: "progress", taskId: null, lastTask: null,
+    };
+    attachModalToTask(snap);
+  } catch (e) {
+    toast("启动卸载失败：" + String(e).replace(/^Error:\s*/, "").split("\n")[0]);
+  }
+}
+
+/* ---------------- 安装 / 更新弹窗（单独立版本 + 后台进度） ---------------- */
+
+function openRunningTaskModal(targetId) {
+  const t = targets.find((x) => x.id === targetId);
+  const run = t && runningTaskForCard(t);
+  if (!t || !run) return;
+  openModal({
+    title: `${t.name} · ${toolModeVerb(run.mode)}进行中`,
+    sub: `${run.edition_label} · 后台任务实时进度`,
+    body: "",
+    buttons: [{ label: "关闭", cls: "btn", onClick: closeModal }],
+  });
+  $("#modal").classList.add("modal-install");
+  installModalState = {
+    targetId: t.id, appId: t.app_id || t.id, editionId: t.edition_id || "",
+    name: t.name, logo: t.logo, mode: run.mode, phase: "progress", taskId: null, lastTask: null,
+  };
+  attachModalToTask(run);
 }
 
 function formatBytes(n) {
@@ -1380,9 +1898,10 @@ async function refreshToolTargetsAfterTask(snap) {
     const next = await invoke("detect_targets");
     if (Array.isArray(next)) {
       targets = next;
-      if (snap && snap.status === "done" && snap.app_id) {
-        const nt = targets.find((x) => x.id === snap.app_id);
-        if (nt && nt.supported) selected.add(snap.app_id);
+      const t = targets.find((x) => (snap && snap.app_id && snap.edition_id && x.app_id === snap.app_id && x.edition_id === snap.edition_id) || (!x.app_id && snap && x.id === snap.app_id));
+      if (t && snap && snap.status === "done") {
+        if (snap.mode === "uninstall") selected.delete(t.id);
+        else selected.add(t.id);
       }
       renderTargets();
     }
@@ -1399,22 +1918,28 @@ function handleToolTasksList(list) {
     const prev = knownToolTaskStatus.get(t.task_id);
     knownToolTaskStatus.set(t.task_id, t.status);
     if (prev === "running" && (t.status === "done" || t.status === "error")) statusChanged = true;
-    if ((t.status === "done" || t.status === "error") && !notifiedToolTasks.has(t.task_id)) {
+    if (t.status === "running") updateInlineCardProgress(t);
+    const isRecentStart = Date.now() - Number(t.started_at || 0) < 60_000;
+    if ((t.status === "done" || t.status === "error") && !notifiedToolTasks.has(t.task_id) && (prev === "running" || (!prev && isRecentStart))) {
       notifiedToolTasks.add(t.task_id);
+      const verb = toolModeVerb(t.mode);
+      const nm = (targets.find((x) => x.id === cardIdForTask(t)) || {}).name || t.edition_label || t.app_id;
       if (t.status === "done") {
-        const vTxt = t.version_after ? `（v${t.version_after}）` : "";
-        const nm = targets.find((x) => x.id === t.app_id)?.name || t.app_id;
-        toast(`${nm} · ${t.edition_label} 安装完成${vTxt}`);
+        if (t.mode === "uninstall") {
+          toast(`${nm} 卸载完成（已保留个人配置）`);
+        } else {
+          const vTxt = t.version_after ? `（v${t.version_after}）` : "";
+          toast(`${nm} ${verb}完成${vTxt}`);
+        }
         refreshToolTargetsAfterTask(t);
       } else {
-        toast(`${targets.find((x) => x.id === t.app_id)?.name || t.app_id} 安装失败，可点击查看原因`);
+        toast(`${nm} ${verb}失败，可点击卡片「查看进度」或重试查看原因`);
         renderTargets();
       }
     }
   }
   if (prevRunningKey !== nextRunningKey || statusChanged) {
     renderTargets();
-    // 如果弹窗还停留在表单页且刚选中的版本任务已完成/状态改变，刷新一下版本信息
     if (installModalState && installModalState.phase === "form" && !installModalState.loading) {
       refreshInstallInspect(true);
     }
@@ -1422,7 +1947,6 @@ function handleToolTasksList(list) {
 }
 
 function startGlobalToolTaskWatch() {
-  // 启动时拉一次后台是否仍有任务（例如关闭弹窗后后台继续安装）
   invoke("list_tool_tasks").then((list) => {
     handleToolTasksList(list);
   }).catch(() => {});
@@ -1432,19 +1956,27 @@ function startGlobalToolTaskWatch() {
   }, 2500);
 }
 
-async function openInstallModal(appId, mode) {
-  const t = targets.find((x) => x.id === appId);
+async function openInstallModal(targetId, mode) {
+  const t = targets.find((x) => x.id === targetId);
   if (!t) return;
+  // 若该独立版本已有运行中任务，直接打开进度
+  const run = runningTaskForCard(t);
+  if (run) {
+    openRunningTaskModal(targetId);
+    return;
+  }
+  const m = mode === "update" ? "update" : "install";
   openModal({
-    title: `${t.name} · ${mode === "update" ? "无感更新" : "安装应用"}`,
-    sub: "区分 CLI 与桌面版 · 支持自定义目录 · 全程静默安装最新版本",
-    body: '<div class="im-loading">正在读取本机已装版本、安装位置与官方最新版本…</div>',
+    title: `${t.name} · ${m === "update" ? "无感更新" : "安装应用"}`,
+    sub: `仅操作当前卡片对应版本（${t.badge || ""}）· 与其他版本互不影响`,
+    body: '<div class="im-loading">正在查询此版本的本机版本、安装位置与官方最新版本…</div>',
     buttons: [{ label: "关闭", cls: "btn", onClick: closeModal }],
   });
   $("#modal").classList.add("modal-install");
   installModalState = {
-    appId, name: t.name, mode: mode === "update" ? "update" : "install",
-    mirror: false, editions: [], selectedId: null, dir: "", edDirs: {},
+    targetId: t.id, appId: t.app_id || t.id, editionId: t.edition_id || "",
+    name: t.name, logo: t.logo || APP_LOGOS[t.id] || "", badge: t.badge || "",
+    mode: m, mirror: false, editions: [], selectedId: t.edition_id || null, dir: "", edDirs: {},
     loading: true, phase: "form", taskId: null, lastTask: null, reqSeq: 0, startError: "",
   };
   await refreshInstallInspect(false);
@@ -1456,24 +1988,22 @@ async function refreshInstallInspect(silent) {
   const seq = ++st.reqSeq;
   st.loading = true;
   if (!silent && st.editions.length === 0) {
-    $("#modalBody").innerHTML = '<div class="im-loading">正在查询各版本安装状态与最新版本…</div>';
+    $("#modalBody").innerHTML = '<div class="im-loading">正在查询当前版本的本机状态与最新版本…</div>';
   }
   try {
-    const res = await invoke("inspect_tool_install", { appId: st.appId, mirror: st.mirror });
+    const res = await invoke("inspect_tool_install", { appId: st.appId, editionId: st.editionId || null, mirror: st.mirror });
     if (installModalState !== st || seq !== st.reqSeq || st.phase !== "form") return;
     st.editions = (res && res.editions) || [];
     st.loading = false;
-    if (!st.editions.some((e) => e.id === st.selectedId)) {
-      let def = null;
-      if (st.mode === "update") def = st.editions.find((e) => e.installed);
-      if (!def) def = st.editions[0];
-      st.selectedId = def ? def.id : null;
+    let ed = st.editions.find((e) => e.id === st.editionId) || st.editions[0] || null;
+    if (ed) {
+      st.selectedId = ed.id;
+      st.editionId = ed.id;
+      if (!(ed.id in st.edDirs)) st.edDirs[ed.id] = ed.default_dir || "";
     }
-    // 若所选版本已有后台运行任务，直接切到进度视图
-    const selEd = st.editions.find((e) => e.id === st.selectedId);
-    if (selEd && selEd.running && !st.taskId) {
-      const run = toolTasks.find((t) => t.app_id === st.appId && t.edition_id === selEd.id && t.status === "running");
-      if (run) { attachModalToTask(run); return; }
+    if (ed && ed.running) {
+      const r = toolTasks.find((t) => t.app_id === st.appId && t.edition_id === ed.id && t.status === "running");
+      if (r) { attachModalToTask(r); return; }
     }
     renderInstallModalForm();
   } catch (e) {
@@ -1490,54 +2020,46 @@ function renderInstallModalForm() {
   const st = installModalState;
   if (!st || st.phase !== "form") return;
   const ed = st.editions.find((e) => e.id === st.selectedId) || st.editions[0];
-  if (ed && st.selectedId !== ed.id) st.selectedId = ed.id;
-  if (ed && !(ed.id in st.edDirs)) {
-    st.edDirs[ed.id] = ed.default_dir || "";
-  }
-  const curDir = ed ? st.edDirs[ed.id] : "";
-  const logo = APP_LOGOS[st.appId] ? `<img src="assets/logos/${esc(APP_LOGOS[st.appId])}" alt="" />` : "";
+  const curDir = ed ? (st.edDirs[ed.id] !== undefined ? st.edDirs[ed.id] : ed.default_dir || "") : "";
+  if (ed && !(ed.id in st.edDirs)) st.edDirs[ed.id] = curDir;
+  const logo = st.logo ? `<img src="assets/logos/${esc(st.logo)}" alt="" />` : "";
 
   let h = '<div class="im-top-bar">' +
     `<div class="ov-logo-box">${logo}</div>` +
-    '<div class="im-top-txt"><div class="im-top-title">' + esc(st.name) + '</div><div class="im-top-sub">默认安装官方最新版本；全程静默执行，不弹出安装向导，也不需要手动点下一步。</div></div>' +
-    '</div>';
+    `<div class="im-top-txt"><div class="im-top-title">${esc(st.name)} <span class="surf ${ed && ed.installed ? "on" : ""}" style="margin-left:4px">${esc(st.badge || (ed && ed.kind === "desktop" ? "桌面版" : "CLI"))}</span></div>` +
+    '<div class="im-top-sub">此弹窗只针对当前卡片这一个版本；不会修改或覆盖其他版本（如国际版/国内版、CLI/桌面版）的安装。</div></div>' +
+    "</div>";
 
   h += '<div class="im-toolbar">' +
     '<label class="im-mirror-lbl"><input type="checkbox" id="imMirror" ' + (st.mirror ? "checked" : "") + ' /> 国内镜像加速（npm 走 npmmirror，失败自动回退官方源）</label>' +
-    '<span class="im-refresh-hint" id="imRefreshHint">' + (st.loading ? "刷新版本中…" : "") + '</span>' +
-    '</div>';
-
-  h += '<div class="im-ed-list">';
-  for (const e of st.editions) {
-    const on = e.id === st.selectedId;
-    const isDesk = e.kind === "desktop";
-    let verLine = e.installed
-      ? `<span class="im-ver inst">已安装${e.local_version ? " " + esc(e.local_version) : ""}</span>`
-      : '<span class="im-ver">未安装</span>';
-    if (e.latest_version) verLine += `<span class="im-ver-lat">最新 ${esc(e.latest_version)}</span>`;
-    else verLine += '<span class="im-ver-lat muted">最新版由官方源实时确定</span>';
-    if (e.update_available) verLine += '<span class="im-new-pill">有新版本</span>';
-    if (e.running) verLine += '<span class="im-new-pill run">安装中…</span>';
-
-    h += `<div class="im-ed-row${on ? " on" : ""}" data-eid="${esc(e.id)}" role="button" tabindex="0">` +
-      `<span class="im-radio"></span>` +
-      '<div class="im-ed-main">' +
-      `<div class="im-ed-titlerow"><span class="im-kind ${isDesk ? "desk" : "cli"}">${isDesk ? "桌面版" : "CLI"}</span><span class="im-ed-label">${esc(e.label)}</span></div>` +
-      `<div class="im-ed-verline">${verLine}</div>` +
-      '</div>' +
-      `<div class="im-ed-method">${esc(e.method_label)}</div>` +
-      '</div>';
-  }
-  h += '</div>';
+    '<span class="im-refresh-hint" id="imRefreshHint">' + (st.loading ? "刷新版本中…" : "") + "</span>" +
+    "</div>";
 
   if (ed) {
+    const isDesk = ed.kind === "desktop";
+    let verLine = ed.installed
+      ? `<span class="im-ver inst">已安装${ed.local_version ? " v" + esc(ed.local_version) : ""}</span>`
+      : '<span class="im-ver">未安装</span>';
+    if (ed.latest_version) verLine += `<span class="im-ver-lat">最新 ${esc(ed.latest_version)}</span>`;
+    else verLine += '<span class="im-ver-lat muted">最新版由官方源实时确定</span>';
+    if (ed.update_available) verLine += '<span class="im-new-pill">有新版本</span>';
+
+    h += '<div class="im-ed-list"><div class="im-ed-row on" data-eid="' + esc(ed.id) + '">' +
+      '<span class="im-radio"></span>' +
+      '<div class="im-ed-main">' +
+      `<div class="im-ed-titlerow"><span class="im-kind ${isDesk ? "desk" : "cli"}">${isDesk ? "桌面版" : "CLI"}</span><span class="im-ed-label">${esc(ed.label)}</span></div>` +
+      `<div class="im-ed-verline">${verLine}</div>` +
+      "</div>" +
+      `<div class="im-ed-method">${esc(ed.method_label)}</div>` +
+      "</div></div>";
+
     h += '<div class="im-detail">';
-    h += `<div class="im-detail-head"><span>将执行：${ed.installed ? "无感更新到最新版本" : "静默安装最新版本"}（${esc(ed.method_label)}）</span></div>`;
+    h += `<div class="im-detail-head"><span>将执行：${ed.installed ? "无感更新 / 覆盖安装到最新版" : "静默安装最新版本"}（${esc(ed.method_label)}）</span></div>`;
     if (ed.supports_custom_dir) {
       h += '<label class="im-lbl" for="imDirInput">安装目录（可修改，支持中文与空格）</label>';
       h += `<div class="im-dir-row"><input type="text" id="imDirInput" class="im-input" value="${esc(curDir)}" spellcheck="false" autocomplete="off" />` +
         '<button type="button" class="btn" id="imBrowseBtn">浏览…</button></div>';
-      h += `<div class="im-hint">${ed.kind === "cli" ? "可执行文件/启动器直接放在此目录下，安装后自动加入用户 PATH。" : "安装程序会直接安装到此目录（原地覆盖更新也会使用该目录）。"}</div>`;
+      h += `<div class="im-hint">${ed.kind === "cli" ? "可执行文件/启动器将放在此目录；若该目录原为空，卸载完成后会自动清理对应 PATH 项。" : "安装程序会直接安装到此目录（原地覆盖更新也会使用该目录）。"}</div>`;
     } else {
       h += '<label class="im-lbl">安装位置</label>';
       h += '<div class="im-sys-dir">Windows 系统应用目录（MSIX 由系统统一托管，不支持自定义目录）</div>';
@@ -1546,29 +2068,23 @@ function renderInstallModalForm() {
       h += '<div class="im-warn-note">安装包体积较大（可能超过数百 MB），下载和安装耗时较长；关闭窗口不影响后台安装。</div>';
     }
     if (ed.note) h += `<div class="im-note">${esc(ed.note)}</div>`;
-    h += '<div class="im-silent-bar"><span>✓ 无弹窗静默</span><span>✓ 自动校验文件完整性</span><span>✓ 关闭窗口后台继续</span></div>';
-    h += '</div>';
+    h += '<div class="im-silent-bar"><span>✓ 静默参数安装</span><span>✓ 校验文件完整性</span><span>✓ 关闭窗口后台继续</span></div>';
+    h += "</div>";
+  } else {
+    h += '<div class="im-err-box">未找到该版本的安装配置（app_id 或 edition_id 不匹配）。</div>';
   }
 
   if (st.startError) h += `<div class="im-err-box">${esc(st.startError)}</div>`;
   $("#modalBody").innerHTML = h;
 
+  $("#modalFoot").dataset.state = "form";
   $("#modalFoot").innerHTML =
-    '<div class="foot-left"><span class="im-foot-hint">完成后会自动勾选该应用，可直接导入配置</span></div>' +
+    '<div class="foot-left"><span class="im-foot-hint">完成后自动勾选该版本卡片，可直接导入配置</span></div>' +
     '<div class="foot-right"><button type="button" class="btn" id="imCancelBtn">取消</button>' +
     `<button type="button" class="btn grad" id="imStartBtn" ${(!ed || st.loading || ed.running) ? "disabled" : ""}>${!ed ? "开始安装" : ed.installed ? "更新到最新版" : "安装最新版"}</button></div>`;
 
-  $$("#modalBody .im-ed-row").forEach((row) => {
-    row.addEventListener("click", () => {
-      const curInp = $("#imDirInput");
-      if (curInp && st.selectedId) st.edDirs[st.selectedId] = curInp.value;
-      st.selectedId = row.dataset.eid;
-      st.startError = "";
-      renderInstallModalForm();
-    });
-  });
   const inp = $("#imDirInput");
-  if (inp) inp.addEventListener("input", (e) => { st.edDirs[st.selectedId] = e.target.value; st.dir = e.target.value; });
+  if (inp) inp.addEventListener("input", (e) => { if (st.selectedId) st.edDirs[st.selectedId] = e.target.value; st.dir = e.target.value; });
   const browse = $("#imBrowseBtn");
   if (browse) browse.addEventListener("click", async () => {
     browse.disabled = true;
@@ -1592,7 +2108,8 @@ function renderInstallModalForm() {
     refreshInstallInspect(true);
   });
   $("#imCancelBtn").addEventListener("click", closeModal);
-  $("#imStartBtn").addEventListener("click", startInstallTask);
+  const startBtn = $("#imStartBtn");
+  if (startBtn) startBtn.addEventListener("click", startInstallTask);
 }
 
 async function startInstallTask() {
@@ -1612,7 +2129,7 @@ async function startInstallTask() {
   if (btn) { btn.disabled = true; btn.textContent = "正在启动…"; }
   try {
     const snap = await invoke("start_tool_install", {
-      appId: st.appId, editionId: st.selectedId, dir: dirVal,
+      appId: st.appId, editionId: ed.id, dir: dirVal,
       mode: ed.installed ? "update" : st.mode, mirror: st.mirror,
     });
     if (installModalState !== st) return;
@@ -1621,7 +2138,7 @@ async function startInstallTask() {
   } catch (e) {
     if (installModalState !== st) return;
     st.loading = false;
-    st.startError = String(e);
+    st.startError = String(e).replace(/^Error:\s*/, "");
     renderInstallModalForm();
   }
 }
@@ -1633,7 +2150,7 @@ function attachModalToTask(snap) {
   st.taskId = snap.task_id;
   st.lastTask = snap;
   knownToolTaskStatus.set(snap.task_id, "running");
-  if (!toolTasks.some((x) => x.task_id === snap.task_id)) toolTasks.unshift(snap);
+  toolTasks = [snap].concat(toolTasks.filter((x) => x.task_id !== snap.task_id));
   renderTargets();
   renderInstallModalProgress(snap);
   clearInterval(installPollTimer);
@@ -1641,15 +2158,21 @@ function attachModalToTask(snap) {
     if (installModalState !== st || st.phase !== "progress") { clearInterval(installPollTimer); installPollTimer = null; return; }
     try {
       const t = await invoke("get_tool_task", { taskId: st.taskId });
-      if (t && installModalState === st) updateInstallProgressDom(t);
+      if (t && installModalState === st) {
+        updateInlineCardProgress(t);
+        updateInstallProgressDom(t);
+      }
       if (!t || t.status !== "running") {
         clearInterval(installPollTimer);
         installPollTimer = null;
         if (t) {
+          toolTasks = toolTasks.map((x) => (x.task_id === t.task_id ? t : x));
+          knownToolTaskStatus.set(t.task_id, t.status);
           if (t.status === "done" && !notifiedToolTasks.has(t.task_id)) {
             notifiedToolTasks.add(t.task_id);
-            const nm = targets.find((x) => x.id === t.app_id)?.name || t.app_id;
-            toast(`${nm} ${t.edition_label} ${t.mode === "update" ? "更新" : "安装"}完成`);
+            const cid = cardIdForTask(t);
+            const nm = (targets.find((x) => x.id === cid) || {}).name || t.edition_label;
+            toast(t.mode === "uninstall" ? `${nm} 卸载完成（配置已保留）` : `${nm} ${toolModeVerb(t.mode)}完成`);
           }
           refreshToolTargetsAfterTask(t);
         }
@@ -1659,20 +2182,25 @@ function attachModalToTask(snap) {
 }
 
 function renderInstallModalProgress(t) {
-  $("#modalSub").textContent = `${t.edition_label} · ${t.mode === "update" ? "无感更新" : "安装最新版本"}`;
+  $("#modalTitle").textContent = `${t.mode === "uninstall" ? "卸载" : t.mode === "update" ? "更新" : "安装"} · ${t.edition_label}`;
+  $("#modalSub").textContent = t.mode === "uninstall"
+    ? "正在移除程序本体 · 自动保留个人配置与历史数据"
+    : `${t.edition_label} · ${t.mode === "update" ? "无感更新最新版本" : "静默安装最新版本"}`;
+  $("#modalFoot").dataset.state = "";
   renderInstallProgressShell(t);
   updateInstallProgressDom(t);
 }
 
 function renderInstallProgressShell(t) {
+  const logTitle = t.mode === "uninstall" ? "卸载日志（实时输出）" : "安装日志（实时输出）";
   let h = '<div id="imProgress">' +
     '<div class="im-prog-head"><div class="im-prog-status" id="imProgStatus"></div><div class="im-prog-pct" id="imProgPct"></div></div>' +
     '<div class="im-bar"><div class="im-bar-fill" id="imBarFill"></div></div>' +
     '<div class="im-stage-line" id="imStageText"></div>' +
     '<div id="imSummaryBox"></div>' +
-    '<div class="im-log-lbl">安装日志（实时输出）</div>' +
+    `<div class="im-log-lbl">${logTitle}</div>` +
     '<pre class="im-logs" id="imLogs"></pre>' +
-    '</div>';
+    "</div>";
   $("#modalBody").innerHTML = h;
 }
 
@@ -1684,13 +2212,15 @@ function updateInstallProgressDom(t) {
   const stage = $("#imStageText");
   const logs = $("#imLogs");
   const summary = $("#imSummaryBox");
+  const isUn = t.mode === "uninstall";
+  const verb = toolModeVerb(t.mode);
 
   if (t.status === "running") {
-    statusEl.innerHTML = '<span class="im-spin"></span>正在' + (t.mode === "update" ? "更新" : "安装") + " " + esc(t.edition_label) + "…";
+    statusEl.innerHTML = `<span class="im-spin"></span>正在${verb} ${esc(t.edition_label)}…`;
   } else if (t.status === "done") {
-    statusEl.innerHTML = '<span class="im-ok-ico">✓</span>安装成功，已是最新版本';
+    statusEl.innerHTML = `<span class="im-ok-ico">✓</span>${isUn ? "卸载完成，已保留个人配置" : "安装成功，已是最新版本"}`;
   } else {
-    statusEl.innerHTML = '<span class="im-fail-ico">✕</span>安装未完成';
+    statusEl.innerHTML = `<span class="im-fail-ico">✕</span>${verb}未完成`;
   }
   const pct = t.status === "done" ? 100 : Math.max(0, Math.min(99.5, Number(t.percent || 0)));
   bar.style.width = pct + "%";
@@ -1700,15 +2230,22 @@ function updateInstallProgressDom(t) {
   stage.textContent = t.stage || "";
 
   if (t.status === "done") {
-    const verChange = t.version_before && t.version_after && t.version_before !== t.version_after
-      ? `<div class="im-sum-row"><span>版本变化</span><b>${esc(t.version_before)} → ${esc(t.version_after)}</b></div>`
-      : t.version_after ? `<div class="im-sum-row"><span>当前版本</span><b>${esc(t.version_after)}</b></div>` : "";
-    summary.innerHTML = '<div class="im-sum-box">' + verChange +
-      `<div class="im-sum-row"><span>安装位置</span><b class="mono">${esc(t.install_dir)}</b></div>` +
-      '<div class="im-hint">已自动重新检测并勾选该应用；新开终端即可使用命令行（若本机终端已打开，建议重开终端让 PATH 生效）。</div></div>';
+    if (isUn) {
+      summary.innerHTML = '<div class="im-sum-box">' +
+        (t.version_before ? `<div class="im-sum-row"><span>卸载前版本</span><b>${esc(t.version_before)}</b></div>` : "") +
+        `<div class="im-sum-row"><span>原程序位置</span><b class="mono">${esc(t.install_dir)}</b></div>` +
+        '<div class="im-hint">已移除程序本体并清理本工具安装记录；配置文件与历史备份未删除。卡片上的「安装」按钮可重新安装。</div></div>';
+    } else {
+      const verChange = t.version_before && t.version_after && t.version_before !== t.version_after
+        ? `<div class="im-sum-row"><span>版本变化</span><b>${esc(t.version_before)} → ${esc(t.version_after)}</b></div>`
+        : t.version_after ? `<div class="im-sum-row"><span>当前版本</span><b>${esc(t.version_after)}</b></div>` : "";
+      summary.innerHTML = '<div class="im-sum-box">' + verChange +
+        `<div class="im-sum-row"><span>安装位置</span><b class="mono">${esc(t.install_dir)}</b></div>` +
+        '<div class="im-hint">已自动重新检测并勾选该版本；新开终端即可使用命令行（若本机终端已打开，建议重开终端让 PATH 生效）。</div></div>';
+    }
   } else if (t.status === "error") {
-    summary.innerHTML = `<div class="im-err-box">${esc(t.error || "安装失败，请查看下方日志")}</div>` +
-      '<div class="im-hint">提示：网络超时可以勾选「国内镜像加速」后重试；若提示文件被占用，请先关闭正在运行的该应用。</div>';
+    summary.innerHTML = `<div class="im-err-box">${esc(t.error || (verb + "失败，请查看下方日志"))}</div>` +
+      '<div class="im-hint">提示：若提示文件被占用或卸载项仍存在，请先关闭正在运行的该应用；若弹过权限确认被取消，请重试并允许权限。' + (isUn ? "" : "网络超时可勾选「国内镜像加速」后重试。") + "</div>";
   } else {
     summary.innerHTML = "";
   }
@@ -1723,7 +2260,6 @@ function updateInstallProgressDom(t) {
     if (nearBottom || logs.scrollTop === 0) logs.scrollTop = logs.scrollHeight;
   }
 
-  // 更新底部按钮
   const foot = $("#modalFoot");
   if (t.status === "running") {
     if (foot.dataset.state !== "running") {
@@ -1735,44 +2271,62 @@ function updateInstallProgressDom(t) {
   } else if (t.status === "done") {
     if (foot.dataset.state !== "done") {
       foot.dataset.state = "done";
-      foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">安装结果已保存到本机记录</span></div>' +
-        '<div class="foot-right"><button type="button" class="btn" id="imDoneBtn">完成</button>' +
-        '<button type="button" class="btn grad" id="imImportNowBtn">立即去导入配置</button></div>';
+      if (isUn) {
+        foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">配置数据已保留，本工具不会删除它们</span></div>' +
+          '<div class="foot-right"><button type="button" class="btn grad" id="imDoneBtn">完成</button></div>';
+      } else {
+        foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">安装结果已保存到本机记录</span></div>' +
+          '<div class="foot-right"><button type="button" class="btn" id="imDoneBtn">完成</button>' +
+          '<button type="button" class="btn grad" id="imImportNowBtn">立即去导入配置</button></div>';
+        $("#imImportNowBtn").addEventListener("click", () => {
+          const cid = cardIdForTask(t);
+          if (cid) selected.add(cid);
+          closeModal();
+          switchView("targets");
+          renderTargets();
+          toast("已勾选对应版本卡片，点击底部「预览并导入」即可写入配置");
+        });
+      }
       $("#imDoneBtn").addEventListener("click", closeModal);
-      $("#imImportNowBtn").addEventListener("click", () => {
-        selected.add(t.app_id);
-        closeModal();
-        switchView("targets");
-        renderTargets();
-        toast(`已勾选 ${t.edition_label.split("（")[0]}，点击底部「预览并导入」即可写入 Key 配置`);
-      });
     }
   } else {
     if (foot.dataset.state !== "error") {
       foot.dataset.state = "error";
-      foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">可切换目录或镜像后重试</span></div>' +
-        '<div class="foot-right"><button type="button" class="btn" id="imBackFormBtn">返回修改</button>' +
-        '<button type="button" class="btn grad" id="imRetryBtn">重试</button></div>';
-      $("#imBackFormBtn").addEventListener("click", async () => {
-        const st = installModalState;
-        if (!st) return;
-        st.phase = "form";
-        st.taskId = null;
-        st.lastTask = null;
-        $("#modalFoot").dataset.state = "";
-        $("#modalSub").textContent = "区分 CLI 与桌面版 · 支持自定义目录 · 全程静默安装最新版本";
-        await refreshInstallInspect(false);
-      });
-      $("#imRetryBtn").addEventListener("click", async () => {
-        const st = installModalState;
-        if (!st) return;
-        st.phase = "form";
-        st.taskId = null;
-        st.lastTask = null;
-        $("#modalFoot").dataset.state = "";
-        renderInstallModalForm();
-        await startInstallTask();
-      });
+      if (isUn) {
+        foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">可关闭正在运行的软件后重试卸载</span></div>' +
+          '<div class="foot-right"><button type="button" class="btn" id="imDoneBtn">关闭</button>' +
+          '<button type="button" class="btn grad" id="imRetryUnBtn">重试卸载</button></div>';
+        $("#imDoneBtn").addEventListener("click", closeModal);
+        $("#imRetryUnBtn").addEventListener("click", () => {
+          const st = installModalState;
+          const tid = st && st.targetId;
+          closeModal();
+          if (tid) retryUninstallFlow(tid);
+        });
+      } else {
+        foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">可切换目录或镜像后重试</span></div>' +
+          '<div class="foot-right"><button type="button" class="btn" id="imBackFormBtn">返回修改</button>' +
+          '<button type="button" class="btn grad" id="imRetryBtn">重试</button></div>';
+        $("#imBackFormBtn").addEventListener("click", async () => {
+          const st = installModalState;
+          if (!st) return;
+          st.phase = "form";
+          st.taskId = null;
+          st.lastTask = null;
+          $("#modalFoot").dataset.state = "";
+          await refreshInstallInspect(false);
+        });
+        $("#imRetryBtn").addEventListener("click", async () => {
+          const st = installModalState;
+          if (!st) return;
+          st.phase = "form";
+          st.taskId = null;
+          st.lastTask = null;
+          $("#modalFoot").dataset.state = "";
+          renderInstallModalForm();
+          await startInstallTask();
+        });
+      }
     }
   }
 }

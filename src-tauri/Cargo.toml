@@ -1,6 +1,6 @@
 [package]
 name = "evanone-connect"
-version = "0.6.0"
+version = "0.7.0"
 description = "Evanone Connect - 一键把 evanone 的 API Key 接入本地 AI 编程工具"
 authors = ["Evanone"]
 edition = "2021"

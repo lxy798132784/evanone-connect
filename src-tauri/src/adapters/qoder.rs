@@ -34,7 +34,20 @@ fn settings_paths(home: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// 单个版本（国际版 / 国内版 / IDE 桌面版）只写它自己读取的 settings.json
+pub fn build_single(home: &Path, ctx: &Ctx, id: &str, name: &str, env_var: &str, dir_name: &str, hint: &str) -> AdapterOutput {
+    let path = match std::env::var_os(env_var).filter(|v| !v.is_empty()) {
+        Some(p) => PathBuf::from(p).join("settings.json"),
+        None => home.join(dir_name).join("settings.json"),
+    };
+    build_with_paths(home, ctx, id, name, vec![path], hint)
+}
+
 pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
+    build_with_paths(home, ctx, ID, NAME, settings_paths(home), HINT)
+}
+
+fn build_with_paths(_home: &Path, ctx: &Ctx, out_id: &str, out_name: &str, paths: Vec<PathBuf>, hint: &str) -> AdapterOutput {
     let mut files: Vec<FilePlan> = Vec::new();
     let mut writes: Vec<WriteJob> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -76,7 +89,7 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
         provider["model"] = json!(first);
     }
 
-    for path in settings_paths(home) {
+    for path in paths {
         let existed = path.exists();
         let raw = read_opt(&path).unwrap_or_default();
         let had_comments = raw.contains("//") || raw.contains("/*");
@@ -88,8 +101,8 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
                 Ok(v @ Value::Object(_)) => v,
                 _ => {
                     return AdapterOutput::err(
-                        ID,
-                        NAME,
+                        out_id,
+                        out_name,
                         format!("{} 解析失败（不是合法的 JSON/JSONC），已跳过以免破坏原有配置。", path.display()),
                     )
                 }
@@ -105,7 +118,7 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
         let obj = root.as_object_mut().unwrap();
         let providers_slot = obj.entry("providers").or_insert_with(|| json!({}));
         let Some(providers) = providers_slot.as_object_mut() else {
-            return AdapterOutput::err(ID, NAME, "settings.json 里的 providers 不是对象，已跳过。");
+            return AdapterOutput::err(out_id, out_name, "settings.json 里的 providers 不是对象，已跳过。");
         };
         let prev = providers.get(SLUG).cloned();
         let mut changes: Vec<FieldChange> = Vec::new();
@@ -184,13 +197,13 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
 
     AdapterOutput {
         plan: TargetPlan {
-            id: ID.into(),
-            name: NAME.into(),
+            id: out_id.to_string(),
+            name: out_name.to_string(),
             ok: true,
             error: None,
             files,
             warnings,
-            hint: Some(HINT.into()),
+            hint: Some(hint.to_string()),
         },
         writes,
     }

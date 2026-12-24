@@ -1,6 +1,9 @@
-//! 应用一键安装 / 无感更新模块：区分 Desktop 与 CLI、支持自定义目录与后台任务进度轮询。
+//! 应用一键安装 / 无感更新 / 卸载模块：区分 Desktop 与 CLI、支持自定义目录与后台任务进度轮询。
 pub mod plans;
-mod runtime;
+pub(crate) mod runtime;
+mod uninstall;
+
+pub(crate) use runtime::json_http_agent;
 
 use crate::AppState;
 use plans::*;
@@ -151,10 +154,16 @@ fn default_dir_with_existing(home: &Path, app_id: &str, ed: &EditionSpec, local:
     default_dir_for(home, app_id, ed)
 }
 
-fn build_inspect(home: &Path, data_dir: &Path, app_id: &str, mirror: bool) -> Result<InspectResult, String> {
-    let specs = editions_for(app_id);
+fn build_inspect(home: &Path, data_dir: &Path, app_id: &str, edition_id: Option<&str>, mirror: bool) -> Result<InspectResult, String> {
+    let specs: Vec<EditionSpec> = editions_for(app_id)
+        .into_iter()
+        .filter(|ed| edition_id.map(|want| ed.id == want).unwrap_or(true))
+        .collect();
     if specs.is_empty() {
-        return Err(format!("暂不支持安装该应用：{app_id}"));
+        return Err(match edition_id {
+            Some(eid) => format!("暂不支持安装该版本：{app_id} / {eid}"),
+            None => format!("暂不支持安装该应用：{app_id}"),
+        });
     }
     let mut cache = DetectCache::new();
     let records = load_records(data_dir);
@@ -454,13 +463,127 @@ fn pick_folder_blocking(default_dir: &str) -> Result<Option<String>, String> {
 /* ------------------------------ Tauri 命令 ------------------------------ */
 
 #[tauri::command]
-pub async fn inspect_tool_install(state: tauri::State<'_, AppState>, app_id: String, mirror: Option<bool>) -> Result<InspectResult, String> {
+pub async fn inspect_tool_install(
+    state: tauri::State<'_, AppState>,
+    app_id: String,
+    edition_id: Option<String>,
+    mirror: Option<bool>,
+) -> Result<InspectResult, String> {
     let home = state.home.clone();
     let data_dir = state.data_dir.clone();
     let app_id_c = app_id.clone();
-    tauri::async_runtime::spawn_blocking(move || build_inspect(&home, &data_dir, &app_id_c, mirror.unwrap_or(false)))
+    tauri::async_runtime::spawn_blocking(move || build_inspect(&home, &data_dir, &app_id_c, edition_id.as_deref(), mirror.unwrap_or(false)))
         .await
         .map_err(|e| format!("后台探测异常：{e}"))?
+}
+
+#[tauri::command]
+pub async fn uninstall_tool_app(state: tauri::State<'_, AppState>, target_id: String) -> Result<ToolTaskSnapshot, String> {
+    let home = state.home.clone();
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || uninstall::start_uninstall_inner(home, data_dir, target_id))
+        .await
+        .map_err(|e| format!("后台卸载任务启动异常：{e}"))?
+}
+
+fn expand_config_hint_dir(home: &Path, hint: &str) -> Option<PathBuf> {
+    let first = hint.split(" + ").next().unwrap_or(hint).trim().trim_matches('"');
+    if first.is_empty() {
+        return None;
+    }
+    let local = local_appdata(home);
+    let roaming = home.join("AppData/Roaming");
+    let mut s = first
+        .replace("%LOCALAPPDATA%", &local.to_string_lossy())
+        .replace("%APPDATA%", &roaming.to_string_lossy())
+        .replace("%USERPROFILE%", &home.to_string_lossy());
+    if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
+        s = format!("{}{}", home.display(), &s[1..]);
+    }
+    if !s.contains('\\') && !s.contains('/') {
+        // 例如 ~/.claude.json 或未展开的家目录文件名
+        return None;
+    }
+    let p = PathBuf::from(&s);
+    let is_file_like = p.extension().map(|e| {
+        let e = e.to_string_lossy().to_ascii_lowercase();
+        matches!(e.as_str(), "json" | "toml" | "yaml" | "yml" | "db" | "json5" | "txt") || p.file_name().map(|n| n.to_string_lossy().starts_with(".env")).unwrap_or(false)
+    }).unwrap_or(false);
+    if is_file_like || p.is_file() {
+        p.parent().map(|x| x.to_path_buf())
+    } else {
+        Some(p)
+    }
+}
+
+fn open_dir_in_explorer(dir: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::{Command, Stdio};
+        Command::new("explorer.exe")
+            .arg(dir.as_os_str())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(dir).spawn().map_err(|e| format!("打开目录失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(dir).spawn().map_err(|e| format!("打开目录失败：{e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("当前系统不支持打开本地目录".into())
+}
+
+#[tauri::command]
+pub async fn open_target_location(state: tauri::State<'_, AppState>, target_id: String) -> Result<String, String> {
+    let home = state.home.clone();
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let t = crate::adapters::detect_all_in(&home, Some(&data_dir))
+            .into_iter()
+            .find(|x| x.id == target_id)
+            .ok_or_else(|| format!("未知目标卡片：{target_id}"))?;
+
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        // MSIX 桌面版优先取系统包安装目录
+        if t.kind == "desktop" && matches!(t.id.as_str(), "claude_desktop" | "codex_desktop") {
+            if let Some(a) = find_msix_local(&t.app_id, &query_appx_packages()) {
+                if !a.install_location.is_empty() {
+                    candidates.push(PathBuf::from(a.install_location));
+                }
+            }
+        }
+        if !t.install_dir.is_empty() && !t.install_dir.eq_ignore_ascii_case("系统目录") {
+            candidates.push(PathBuf::from(&t.install_dir));
+        }
+        if let Some(cfg_dir) = expand_config_hint_dir(&home, &t.path_hint) {
+            candidates.push(cfg_dir);
+        }
+
+        for dir in candidates {
+            if dir.is_dir() {
+                open_dir_in_explorer(&dir)?;
+                return Ok(dir.to_string_lossy().to_string());
+            }
+        }
+        if let Some(cfg_dir) = expand_config_hint_dir(&home, &t.path_hint) {
+            fs::create_dir_all(&cfg_dir).map_err(|e| format!("创建配置目录失败：{e}"))?;
+            open_dir_in_explorer(&cfg_dir)?;
+            return Ok(cfg_dir.to_string_lossy().to_string());
+        }
+        Err("未能定位该应用的本地安装目录或配置目录".into())
+    })
+    .await
+    .map_err(|e| format!("打开目录任务异常：{e}"))?
 }
 
 #[tauri::command]
@@ -601,16 +724,16 @@ Installers:
     fn real_network_and_detect_smoke() {
         let home = PathBuf::from(std::env::var("USERPROFILE").unwrap());
         let tmp = std::env::temp_dir().join(format!("evanone-smoke-{}", uuid::Uuid::new_v4()));
-        let res = build_inspect(&home, &tmp, "codex", false).unwrap();
+        let res = build_inspect(&home, &tmp, "codex", None, false).unwrap();
         for e in &res.editions {
             println!("codex/{}: installed={} local={} latest={} update={} dir={}", e.id, e.installed, e.local_version, e.latest_version, e.update_available, e.default_dir);
         }
 
-        let ag = build_inspect(&home, &tmp, "agy", false).unwrap();
+        let ag = build_inspect(&home, &tmp, "agy", None, false).unwrap();
         for e in &ag.editions {
             println!("agy/{}: installed={} local={} latest={} update={} dir={}", e.id, e.installed, e.local_version, e.latest_version, e.update_available, e.default_dir);
         }
-        let cl = build_inspect(&home, &tmp, "claude_desktop", false).unwrap();
+        let cl = build_inspect(&home, &tmp, "claude_desktop", None, false).unwrap();
         for e in &cl.editions {
             println!("claude_desktop/{}: installed={} local={} latest={} update={}", e.id, e.installed, e.local_version, e.latest_version, e.update_available);
         }

@@ -59,6 +59,10 @@ fn preserve_leading_comments(old: &str, mut content: String) -> String {
     content
 }
 
+fn wire_api_of(ctx: &Ctx) -> &'static str {
+    if ctx.codex_wire_api.trim().eq_ignore_ascii_case("chat") { "chat" } else { "responses" }
+}
+
 /// 独立的最小 Codex 配置文本（给 CC Switch 的 settings_config 用）
 pub fn provider_toml(ctx: &Ctx) -> String {
     let mut s = format!("model_provider = \"{SLUG}\"\n");
@@ -70,7 +74,7 @@ pub fn provider_toml(ctx: &Ctx) -> String {
     s.push_str(&format!("[model_providers.{SLUG}]\n"));
     s.push_str(&format!("name = \"{}\"\n", toml_escape(&ctx.provider_name)));
     s.push_str(&format!("base_url = \"{}\"\n", toml_escape(&ctx.base_openai)));
-    s.push_str("wire_api = \"responses\"\nrequires_openai_auth = true\n");
+    s.push_str(&format!("wire_api = \"{}\"\nrequires_openai_auth = true\n", wire_api_of(ctx)));
     s
 }
 
@@ -183,7 +187,7 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
         };
         set_tbl_str(t, "name", &format!("model_providers.{SLUG}.name"), &ctx.provider_name, &mut cfg_changes);
         set_tbl_str(t, "base_url", &format!("model_providers.{SLUG}.base_url"), &ctx.base_openai, &mut cfg_changes);
-        set_tbl_str(t, "wire_api", &format!("model_providers.{SLUG}.wire_api"), "responses", &mut cfg_changes);
+        set_tbl_str(t, "wire_api", &format!("model_providers.{SLUG}.wire_api"), wire_api_of(ctx), &mut cfg_changes);
         set_tbl_bool(
             t,
             "requires_openai_auth",
@@ -195,13 +199,13 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
         let mut t = Table::new();
         t.insert("name", value(ctx.provider_name.as_str()));
         t.insert("base_url", value(ctx.base_openai.as_str()));
-        t.insert("wire_api", value("responses"));
+        t.insert("wire_api", value(wire_api_of(ctx)));
         t.insert("requires_openai_auth", value(true));
         providers.insert(SLUG, toml_edit::Item::Table(t));
         cfg_changes.push(FieldChange {
             field: format!("model_providers.{SLUG}"),
             before: "（不存在）".into(),
-            after: format!("新增：base_url = {}，wire_api = responses", ctx.base_openai),
+            after: format!("新增：base_url = {}，wire_api = {}", ctx.base_openai, wire_api_of(ctx)),
         });
     }
 

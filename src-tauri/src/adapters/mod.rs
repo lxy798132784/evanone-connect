@@ -22,6 +22,7 @@ pub mod workbuddy;
 pub mod zcode;
 
 use crate::model::*;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub const SLUG: &str = "evanone";
@@ -43,16 +44,27 @@ pub struct Ctx {
     pub opencode_auth: String,
     pub site_base: String,
     pub target_overrides: std::collections::BTreeMap<String, TargetOverride>,
+    pub codex_wire_api: String,
+}
+
+fn strip_suffix_ci(s: &str, suffix: &str) -> String {
+    let t = s.trim().trim_end_matches('/');
+    if t.to_ascii_lowercase().ends_with(suffix) {
+        t[..t.len() - suffix.len()].trim_end_matches('/').to_string()
+    } else {
+        t.to_string()
+    }
 }
 
 impl Ctx {
     pub fn from(key: &str, s: &Settings) -> Ctx {
         let name = s.provider_name.trim();
+        let wire = s.codex_wire_api.trim().to_ascii_lowercase();
         Ctx {
             provider_name: if name.is_empty() { "Evanone".to_string() } else { name.to_string() },
             key: key.trim().to_string(),
-            base_anthropic: s.base_anthropic.trim().trim_end_matches('/').to_string(),
-            base_openai: s.base_openai.trim().trim_end_matches('/').to_string(),
+            base_anthropic: strip_suffix_ci(&s.base_anthropic, "/v1/messages"),
+            base_openai: strip_suffix_ci(&s.base_openai, "/chat/completions"),
             claude_model: s.claude_model.trim().to_string(),
             claude_opus: s.claude_opus.trim().to_string(),
             claude_sonnet: s.claude_sonnet.trim().to_string(),
@@ -63,6 +75,7 @@ impl Ctx {
             opencode_auth: if s.opencode_auth == "authToken" { "authToken".into() } else { "apiKey".into() },
             site_base: s.site_base.trim().trim_end_matches('/').to_string(),
             target_overrides: s.target_overrides.clone(),
+            codex_wire_api: if wire == "chat" { "chat".into() } else { "responses".into() },
         }
     }
 
@@ -141,25 +154,37 @@ pub fn build(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
     build_builtin(home, id, ctx)
 }
 
+fn alias_out(mut out: AdapterOutput, id: &str, name: &str) -> AdapterOutput {
+    out.plan.id = id.to_string();
+    out.plan.name = name.to_string();
+    out
+}
+
 pub fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
     match id {
         claude::ID => claude::build(home, ctx),
         claude_desktop::ID => claude_desktop::build(home, ctx),
-        codex::ID => codex::build(home, ctx),
+        "codex" => codex::build(home, ctx),
+        "codex_desktop" => alias_out(codex::build(home, ctx), id, "Codex 桌面版"),
         opencode::ID => opencode::build(home, ctx),
         ccswitch::ID => ccswitch::build(home, ctx),
         gemini_cli::ID => gemini_cli::build(home, ctx),
         workbuddy::ID => workbuddy::build(home, ctx),
-        codebuddy::ID => codebuddy::build(home, ctx),
+        "codebuddy" => codebuddy::build(home, ctx),
+        "codebuddy_desktop" => alias_out(codebuddy::build(home, ctx), id, "CodeBuddy 桌面版"),
         openclaw::ID => openclaw::build(home, ctx),
         hermes::ID => hermes::build(home, ctx),
         pi::ID => pi::build(home, ctx),
-        kimi::ID => kimi::build(home, ctx),
+        "kimi" => kimi::build(home, ctx),
+        "kimi_desktop" => alias_out(kimi::build(home, ctx), id, "Kimi Code 桌面版"),
         zcode::ID => zcode::build(home, ctx),
-        qoder::ID => qoder::build(home, ctx),
+        "qoder" => qoder::build_single(home, ctx, "qoder", "Qoder CLI 国际版", "QODER_CONFIG_DIR", ".qoder", "重启 Qoder 后，用 /model 选择刚写入的供应商模型。"),
+        "qoder_cn" => qoder::build_single(home, ctx, "qoder_cn", "Qoder CLI 国内版", "QODERCN_CONFIG_DIR", ".qoder-cn", "重启 Qoder CLI 国内版后，用 /model 选择刚写入的供应商模型。"),
+        "qoder_desktop" => qoder::build_single(home, ctx, "qoder_desktop", "Qoder IDE 桌面版", "QODER_CONFIG_DIR", ".qoder", "完全退出并重启 Qoder IDE 后，在模型选择里选用刚写入的供应商模型。"),
         grok_build::ID => grok_build::build(home, ctx),
         dsh::ID => dsh::build(home, ctx),
-        agy::ID => agy::build(home, ctx),
+        "agy" => agy::build(home, ctx),
+        "agy_desktop" => alias_out(agy::build(home, ctx), id, "Antigravity 桌面版"),
         omp::ID => omp::build(home, ctx),
         mcode::ID => mcode::build(home, ctx),
         copilot_cli::ID => copilot_cli::build(home, ctx),
@@ -167,16 +192,21 @@ pub fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
     }
 }
 
-fn has_binary(name: &str) -> bool {
+fn find_binary_full(name: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH").unwrap_or_default();
     for dir in std::env::split_paths(&paths) {
         for ext in ["exe", "cmd", "bat", "ps1"] {
-            if dir.join(format!("{name}.{ext}")).is_file() {
-                return true;
+            let p = dir.join(format!("{name}.{ext}"));
+            if p.is_file() {
+                return Some(p);
             }
         }
     }
-    false
+    None
+}
+
+fn has_binary(name: &str) -> bool {
+    find_binary_full(name).is_some()
 }
 
 struct Meta {
@@ -184,30 +214,73 @@ struct Meta {
     name: &'static str,
     desc: &'static str,
     path_hint: &'static str,
-    supported: bool,
+    group: &'static str,
+    group_name: &'static str,
+    group_order: u32,
+    kind: &'static str,  // cli | desktop
+    badge: &'static str, // CLI / 桌面版 / CLI · 国际版 / CLI · 国内版
+    app_id: &'static str,
+    edition_id: &'static str,
+    logo: &'static str,
 }
 
+const fn m(
+    id: &'static str,
+    name: &'static str,
+    desc: &'static str,
+    path_hint: &'static str,
+    group: &'static str,
+    group_name: &'static str,
+    group_order: u32,
+    kind: &'static str,
+    badge: &'static str,
+    app_id: &'static str,
+    edition_id: &'static str,
+    logo: &'static str,
+) -> Meta {
+    Meta { id, name, desc, path_hint, group, group_name, group_order, kind, badge, app_id, edition_id, logo }
+}
+
+/// 26 个独立版本卡片：CLI / 桌面版 / 国际版 / 国内版各自成卡，各自配置与安装按钮。
 const CATALOG: &[Meta] = &[
-    Meta { id: claude::ID, name: claude::NAME, desc: claude::DESC, path_hint: "~/.claude/settings.json", supported: true },
-    Meta { id: claude_desktop::ID, name: claude_desktop::NAME, desc: claude_desktop::DESC, path_hint: "%LOCALAPPDATA%\\Claude-3p\\configLibrary", supported: true },
-    Meta { id: codex::ID, name: codex::NAME, desc: codex::DESC, path_hint: "~/.codex/config.toml", supported: true },
-    Meta { id: opencode::ID, name: opencode::NAME, desc: opencode::DESC, path_hint: "~/.config/opencode/opencode.json", supported: true },
-    Meta { id: ccswitch::ID, name: ccswitch::NAME, desc: ccswitch::DESC, path_hint: "~/.cc-switch/cc-switch.db", supported: true },
-    Meta { id: gemini_cli::ID, name: gemini_cli::NAME, desc: gemini_cli::DESC, path_hint: "~/.gemini/.env", supported: true },
-    Meta { id: workbuddy::ID, name: workbuddy::NAME, desc: workbuddy::DESC, path_hint: "~/.workbuddy/models.json", supported: true },
-    Meta { id: codebuddy::ID, name: codebuddy::NAME, desc: codebuddy::DESC, path_hint: "~/.codebuddy/models.json", supported: true },
-    Meta { id: openclaw::ID, name: openclaw::NAME, desc: openclaw::DESC, path_hint: "~/.openclaw/openclaw.json", supported: true },
-    Meta { id: hermes::ID, name: hermes::NAME, desc: hermes::DESC, path_hint: "%LOCALAPPDATA%\\hermes\\config.yaml", supported: true },
-    Meta { id: pi::ID, name: pi::NAME, desc: pi::DESC, path_hint: "~/.pi/agent/models.json", supported: true },
-    Meta { id: kimi::ID, name: kimi::NAME, desc: kimi::DESC, path_hint: "~/.kimi-code/config.toml", supported: true },
-    Meta { id: zcode::ID, name: zcode::NAME, desc: zcode::DESC, path_hint: "~/.zcode/v2/provider_config.json", supported: true },
-    Meta { id: qoder::ID, name: qoder::NAME, desc: qoder::DESC, path_hint: "~/.qoder / ~/.qoder-cn/settings.json", supported: true },
-    Meta { id: grok_build::ID, name: grok_build::NAME, desc: grok_build::DESC, path_hint: "~/.grok/config.toml", supported: true },
-    Meta { id: dsh::ID, name: dsh::NAME, desc: dsh::DESC, path_hint: "~/.dsh/.credentials.yaml + cordis.patch.yml", supported: true },
-    Meta { id: agy::ID, name: agy::NAME, desc: agy::DESC, path_hint: "~/.gemini/config/config.json", supported: true },
-    Meta { id: omp::ID, name: omp::NAME, desc: omp::DESC, path_hint: "~/.omp/agent/models.yml", supported: true },
-    Meta { id: mcode::ID, name: mcode::NAME, desc: mcode::DESC, path_hint: "~/.minimax/config.yaml", supported: true },
-    Meta { id: copilot_cli::ID, name: copilot_cli::NAME, desc: copilot_cli::DESC, path_hint: "~/.copilot/providers.json", supported: true },
+    // Anthropic
+    m(claude::ID, "Claude Code CLI", "写入 ~/.claude/settings.json 的 env（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 等）", "~/.claude/settings.json", "anthropic", "Anthropic", 1, "cli", "CLI", "claude_code", "cli", "claude_code.svg"),
+    m(claude_desktop::ID, "Claude 桌面版", "写入 Claude 桌面版的第三方推理（3p）配置：%LOCALAPPDATA%\\Claude-3p\\configLibrary 与模型列表", "%LOCALAPPDATA%\\Claude-3p\\configLibrary", "anthropic", "Anthropic", 1, "desktop", "桌面版", "claude_desktop", "desktop", "claude_desktop.svg"),
+    // OpenAI
+    m("codex", "Codex CLI", "写入 ~/.codex/config.toml（model_providers、wire_api、模型目录）与 auth.json（Codex 命令行）", "~/.codex/config.toml", "openai", "OpenAI", 2, "cli", "CLI", "codex", "cli", "codex.svg"),
+    m("codex_desktop", "Codex 桌面版", "写入 Codex 桌面版读取的 ~/.codex/config.toml 与模型目录（与 CLI 共用原生配置，可单独自定义路径）", "~/.codex/config.toml", "openai", "OpenAI", 2, "desktop", "桌面版", "codex", "desktop", "codex.svg"),
+    // Google
+    m(gemini_cli::ID, "Gemini CLI", "写入 ~/.gemini/.env：GEMINI_API_KEY、GOOGLE_GEMINI_BASE_URL、GEMINI_MODEL", "~/.gemini/.env", "google", "Google", 3, "cli", "CLI", "gemini_cli", "cli", "gemini_cli.svg"),
+    m("agy", "Antigravity CLI", "写入 Antigravity CLI 与桌面版读取的 ~/.gemini/config/config.json Enterprise Gateway", "~/.gemini/config/config.json", "google", "Google", 3, "cli", "CLI", "agy", "cli", "agy.svg"),
+    m("agy_desktop", "Antigravity 桌面版", "写入 Antigravity 桌面版网关 ~/.gemini/config/config.json（gateway 与 models）", "~/.gemini/config/config.json", "google", "Google", 3, "desktop", "桌面版", "agy", "desktop", "agy.svg"),
+    // Moonshot AI
+    m("kimi", "Kimi Code CLI", "写入 ~/.kimi-code/config.toml 的 [providers]、[models] 与 default_model（命令行端）", "~/.kimi-code/config.toml", "moonshot", "Moonshot AI（Kimi）", 4, "cli", "CLI", "kimi", "cli", "kimi.svg"),
+    m("kimi_desktop", "Kimi Code 桌面版", "写入 Kimi Code 桌面端同样读取的 ~/.kimi-code/config.toml（供应商与模型）", "~/.kimi-code/config.toml", "moonshot", "Moonshot AI（Kimi）", 4, "desktop", "桌面版", "kimi", "desktop", "kimi.svg"),
+    // 腾讯
+    m("codebuddy", "CodeBuddy CLI", "写入 ~/.codebuddy/models.json（CodeBuddy 命令行自定义模型，OpenAI 格式）", "~/.codebuddy/models.json", "tencent", "腾讯（Tencent）", 5, "cli", "CLI", "codebuddy", "cli", "codebuddy.svg"),
+    m("codebuddy_desktop", "CodeBuddy 桌面版", "写入 CodeBuddy IDE 支持热重载的 ~/.codebuddy/models.json（支持单独自定义规则）", "~/.codebuddy/models.json", "tencent", "腾讯（Tencent）", 5, "desktop", "桌面版", "codebuddy", "desktop", "codebuddy.svg"),
+    m(workbuddy::ID, "WorkBuddy 桌面版", "写入 ~/.workbuddy/models.json：为每个启用的模型添加一条自定义模型", "~/.workbuddy/models.json", "tencent", "腾讯（Tencent）", 5, "desktop", "桌面版", "workbuddy", "desktop", "workbuddy.png"),
+    // 阿里巴巴
+    m("qoder", "Qoder CLI 国际版", "只写国际版 ~/.qoder/settings.json 的 providers 与默认模型（不碰国内版目录）", "~/.qoder/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "cli", "CLI · 国际版", "qoder", "cli", "qoder.svg"),
+    m("qoder_cn", "Qoder CLI 国内版", "只写国内版 ~/.qoder-cn/settings.json 的 providers 与默认模型（与国际版隔离）", "~/.qoder-cn/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "cli", "CLI · 国内版", "qoder", "cli_cn", "qoder.svg"),
+    m("qoder_desktop", "Qoder IDE 桌面版", "写入 Qoder IDE 使用的 ~/.qoder/settings.json 供应商配置（独立于国内版卡片）", "~/.qoder/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "desktop", "桌面版", "qoder", "desktop", "qoder.svg"),
+    // DeepSeek
+    m(dsh::ID, "DeepSeek Harness (DSH)", "写入 ~/.dsh/.credentials.yaml 与各 profile 的 cordis.patch.yml（llm-pi-ai 供应商）", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "cli", "CLI", "dsh", "cli", "dsh.svg"),
+    // MiniMax
+    m(mcode::ID, "MiniMax MCode CLI", "写入 ~/.minimax/config.yaml 的 custom_provider", "~/.minimax/config.yaml", "minimax", "MiniMax", 8, "cli", "CLI", "mcode", "cli", "mcode.svg"),
+    // 智谱
+    m(zcode::ID, "ZCode 桌面版", "写入 ~/.zcode/v2/provider_config.json 的个人供应商层", "~/.zcode/v2/provider_config.json", "zai", "智谱（Z.ai）", 9, "desktop", "桌面版", "zcode", "desktop", "zcode.png"),
+    // xAI
+    m(grok_build::ID, "Grok Build CLI", "写入 ~/.grok/config.toml 的默认模型与 [model] 定义", "~/.grok/config.toml", "xai", "xAI", 10, "cli", "CLI", "grok_build", "cli", "grok_build.svg"),
+    // GitHub
+    m(copilot_cli::ID, "GitHub Copilot CLI", "写入 ~/.copilot/providers.json 的自定义 BYOK 模型供应商", "~/.copilot/providers.json", "github", "GitHub", 11, "cli", "CLI", "copilot_cli", "cli", "copilot_cli.svg"),
+    // 开源组
+    m(opencode::ID, "OpenCode CLI", "在 ~/.config/opencode/opencode.json 注册供应商并设为默认模型（开源）", "~/.config/opencode/opencode.json", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "opencode", "cli", "opencode.svg"),
+    m(openclaw::ID, "OpenClaw CLI", "写入 ~/.openclaw/openclaw.json（JSON5）：models.providers 与默认模型（开源）", "~/.openclaw/openclaw.json", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "openclaw", "cli", "openclaw.svg"),
+    m(pi::ID, "Pi Coding Agent CLI", "写入 ~/.pi/agent/models.json 的 providers 配置（开源）", "~/.pi/agent/models.json", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "pi", "cli", "pi.svg"),
+    m(omp::ID, "OMP (Oh My Pi) CLI", "写入 ~/.omp/agent/models.yml 的 providers 配置（开源）", "~/.omp/agent/models.yml", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "omp", "cli", "omp.svg"),
+    m(hermes::ID, "Hermes Agent CLI", "写入 %LOCALAPPDATA%\\hermes\\config.yaml 的 custom_providers（NousResearch 开源）", "%LOCALAPPDATA%\\hermes\\config.yaml", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "hermes", "cli", "hermes.png"),
+    m(ccswitch::ID, "CC Switch 桌面版", "把供应商写入 CC Switch 的 providers 表（Claude 与 Codex 两组，开源）", "~/.cc-switch/cc-switch.db", "opensource", "开源组（社区开源项目）", 99, "desktop", "桌面版 · 开源", "ccswitch", "desktop", "ccswitch.png"),
 ];
 
 pub fn display_name(id: &str) -> String {
@@ -218,16 +291,12 @@ pub fn display_name(id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-/* -------------------- 安装探测 -------------------- */
+/* -------------------- 安装探测（按具体版本独立判定，纯本地文件/注册表秒回） -------------------- */
 
 fn dir_names(dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            out.push(e.file_name().to_string_lossy().to_lowercase());
-        }
-    }
-    out
+    std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
+        .unwrap_or_default()
 }
 
 fn collect_names(dir: &Path, depth: u32, out: &mut Vec<String>) {
@@ -244,20 +313,6 @@ fn collect_names(dir: &Path, depth: u32, out: &mut Vec<String>) {
     }
 }
 
-/// 开始菜单里已安装应用的快捷方式/文件夹名（小写）
-fn start_menu_names(home: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut roots: Vec<PathBuf> = Vec::new();
-    roots.push(home.join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"));
-    if let Some(pd) = std::env::var_os("ProgramData") {
-        roots.push(PathBuf::from(pd).join("Microsoft/Windows/Start Menu/Programs"));
-    }
-    for r in roots {
-        collect_names(&r, 3, &mut out);
-    }
-    out
-}
-
 struct Env {
     home: PathBuf,
     local: PathBuf,
@@ -268,197 +323,177 @@ struct Env {
 }
 
 impl Env {
-    fn has_start_menu(&self, kw: &str) -> bool {
-        self.start_menu.iter().any(|n| n.contains(kw))
-    }
     fn new(home: &Path) -> Env {
         let local = home.join("AppData/Local");
-        let roaming = home.join("AppData/Roaming");
+        let mut start_menu = Vec::new();
+        let mut roots: Vec<PathBuf> = vec![home.join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs")];
+        if let Some(pd) = std::env::var_os("ProgramData") {
+            roots.push(PathBuf::from(pd).join("Microsoft/Windows/Start Menu/Programs"));
+        }
+        for r in roots {
+            collect_names(&r, 3, &mut start_menu);
+        }
         Env {
             winapps: dir_names(&local.join("Microsoft/WindowsApps")),
             packages: dir_names(&local.join("Packages")),
-            start_menu: start_menu_names(home),
+            start_menu,
+            roaming: home.join("AppData/Roaming"),
             local,
-            roaming,
             home: home.to_path_buf(),
         }
     }
 }
 
+pub(crate) fn is_codex_msix_dir(n: &str) -> bool {
+    let l = n.to_ascii_lowercase();
+    l.starts_with("openai.codex_") || l.starts_with("openai.chatgpt_")
+}
+
 fn s(kind: &str, name: &str, installed: bool) -> SurfaceInfo {
-    SurfaceInfo {
-        kind: kind.into(),
-        name: name.into(),
-        installed,
+    SurfaceInfo { kind: kind.into(), name: name.into(), installed }
+}
+
+fn bin_on_path_any(names: &[&str]) -> Option<PathBuf> {
+    for n in names {
+        if let Some(p) = find_binary_full(n) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn cli_state(m: &Meta, home: &Path, bin_names: &[&str], extra_dirs: &[PathBuf], recorded: &[PathBuf]) -> (bool, String) {
+    let ed = crate::toolmgr::plans::find_edition(m.app_id, m.edition_id);
+    let mut dirs: Vec<PathBuf> = recorded.to_vec();
+    for d in extra_dirs {
+        if !dirs.contains(d) {
+            dirs.push(d.clone());
+        }
+    }
+    if let Some(ed) = &ed {
+        let def = crate::toolmgr::plans::default_dir_for(home, m.app_id, ed);
+        if !dirs.contains(&def) {
+            dirs.push(def);
+        }
+        for d in &dirs {
+            for bn in bin_names {
+                if let Some(b) = crate::toolmgr::plans::find_bin_in_dir(d, ed.bin_subdir, bn) {
+                    let dir = b.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                    return (true, dir);
+                }
+            }
+        }
+    }
+    if let Some(b) = bin_on_path_any(bin_names) {
+        return (true, b.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+    }
+    (false, String::new())
+}
+
+fn desktop_reg_state(app_id: &str, reg_apps: &[crate::toolmgr::plans::RegApp]) -> Option<(bool, String)> {
+    for r in reg_apps {
+        if crate::toolmgr::plans::desktop_reg_matches(app_id, &r.display_name, &r.uninstall_string) {
+            let dir = crate::toolmgr::plans::dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            return Some((true, dir));
+        }
+    }
+    None
+}
+
+fn state_for_card(m: &Meta, home: &Path, env: &Env, reg_apps: &[crate::toolmgr::plans::RegApp], records: &[(String, String, PathBuf)]) -> (bool, String) {
+    let rec_dirs: Vec<PathBuf> = records
+        .iter()
+        .filter(|(a, e, _)| a == m.app_id && e == m.edition_id)
+        .map(|(_, _, d)| d.clone())
+        .collect();
+    match m.id {
+        "claude_desktop" => {
+            let ok = env.local.join("Claude-3p").is_dir()
+                || env.local.join("Claude").is_dir()
+                || env.winapps.iter().any(|n| n.starts_with("anthropicpbc.claude_") || n.starts_with("claude_") || n == "claude-desktop-msstore.exe")
+                || env.packages.iter().any(|n| n.starts_with("claude_") || n.starts_with("anthropicpbc.claude_"));
+            (ok, String::new())
+        }
+        "codex_desktop" => {
+            let ok = env.winapps.iter().any(|n| is_codex_msix_dir(n))
+                || env.packages.iter().any(|n| is_codex_msix_dir(n))
+                || env.start_menu.iter().any(|n| n == "codex.lnk" || n == "chatgpt.lnk");
+            (ok, String::new())
+        }
+        "workbuddy" | "codebuddy_desktop" | "kimi_desktop" | "zcode" | "agy_desktop" => {
+            desktop_reg_state(m.app_id, reg_apps).unwrap_or((false, String::new()))
+        }
+        "ccswitch" => {
+            for r in reg_apps {
+                if r.display_name.eq_ignore_ascii_case("CC Switch") {
+                    if let Some(d) = crate::toolmgr::plans::dir_from_reg_entry(r) {
+                        return (true, d.to_string_lossy().to_string());
+                    }
+                    return (true, String::new());
+                }
+            }
+            let candidates: Vec<PathBuf> = rec_dirs
+                .clone()
+                .into_iter()
+                .chain(std::iter::once(env.local.join("Programs/CC Switch")))
+                .chain(std::iter::once(PathBuf::from("D:/CC Switch")))
+                .collect();
+            if let Some(p) = candidates.iter().map(|d| d.join("cc-switch.exe")).find(|p| p.is_file()) {
+                return (true, p.parent().unwrap_or(home).to_string_lossy().to_string());
+            }
+            (false, String::new())
+        }
+        "codex" => cli_state(m, home, &["codex"], &[env.local.join("Programs/OpenAI/Codex/bin")], &rec_dirs),
+        "claude_code" => cli_state(m, home, &["claude"], &[home.join(".local/bin"), env.roaming.join("npm")], &rec_dirs),
+        "opencode" => cli_state(m, home, &["opencode"], &[home.join(".opencode/bin")], &rec_dirs),
+        "kimi" => cli_state(m, home, &["kimi"], &[home.join(".kimi-code/bin")], &rec_dirs),
+        "agy" => cli_state(m, home, &["agy"], &[env.local.join("agy/bin")], &rec_dirs),
+        "hermes" => cli_state(m, home, &["hermes"], &[env.local.join("hermes/bin"), env.local.join("hermes")], &rec_dirs),
+        "omp" => cli_state(m, home, &["omp"], &[env.local.join("omp")], &rec_dirs),
+        "mcode" => cli_state(m, home, &["mcode"], &[home.join(".minimax-code")], &rec_dirs),
+        "codebuddy" => cli_state(m, home, &["codebuddy", "cbc"], &[], &rec_dirs),
+        "qoder" => cli_state(m, home, &["qodercli", "qoder"], &[], &rec_dirs),
+        "qoder_cn" => cli_state(m, home, &["qoderclicn", "qodercn"], &[], &rec_dirs),
+        "gemini_cli" => cli_state(m, home, &["gemini"], &[], &rec_dirs),
+        "openclaw" => cli_state(m, home, &["openclaw"], &[], &rec_dirs),
+        "pi" => cli_state(m, home, &["pi"], &[], &rec_dirs),
+        "grok_build" => cli_state(m, home, &["grok"], &[], &rec_dirs),
+        "dsh" => cli_state(m, home, &["dsh"], &[], &rec_dirs),
+        "copilot_cli" => cli_state(m, home, &["copilot"], &[], &rec_dirs),
+        _ => cli_state(m, home, &[], &[], &rec_dirs),
     }
 }
 
-fn claude_code_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let cli = e.home.join(".claude").is_dir()
-        || has_binary("claude")
-        || e.home.join(".local/bin/claude.exe").is_file()
-        || e.roaming.join("npm/claude.cmd").is_file()
-        || e.start_menu.iter().any(|n| n == "claude code.lnk");
-    vec![s("cli", "CLI", cli)]
-}
-
-fn claude_desktop_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let desktop = e.local.join("Claude-3p").is_dir()
-        || e.local.join("Claude").is_dir()
-        || e.winapps
-            .iter()
-            .any(|n| n.starts_with("anthropicpbc.claude_") || n == "claude-desktop-msstore.exe")
-        || e.packages.iter().any(|n| n.starts_with("claude_"))
-        || e.start_menu.iter().any(|n| n.contains("claude") && !n.contains("code"));
-    vec![s("desktop", "桌面版", desktop)]
-}
-
-fn codex_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let cli = has_binary("codex")
-        || e.home.join(".local/bin/codex.exe").is_file()
-        || e.roaming.join("npm/codex.cmd").is_file();
-    // MSIX 版 Codex 桌面版：WindowsApps 里有 OpenAI.Codex_<hash> 别名目录（排除 PrimaryRuntime）
-    let desktop = e.winapps.iter().any(|n| n.starts_with("openai.codex_"))
-        || e.packages.iter().any(|n| n.starts_with("openai.codex_"))
-        || e.start_menu.iter().any(|n| n == "codex.lnk");
-    // Codex++ 是 Codex 的增强宿主，共用 ~/.codex 配置
-    let plus = e.roaming.join("Codex++").is_dir()
-        || e.local.join("com.bigpizzav3.codexplusplus").is_dir()
-        || e.start_menu.iter().any(|n| n.contains("codex++"));
-    vec![
-        s("cli", "CLI", cli),
-        s("desktop", "桌面版", desktop),
-        s("host", "Codex++", plus),
-    ]
-}
-
-fn opencode_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let cli = e.home.join(".config/opencode").is_dir()
-        || e.home.join(".opencode").is_dir()
-        || has_binary("opencode")
-        || e.roaming.join("npm/opencode.cmd").is_file();
-    vec![s("cli", "CLI", cli)]
-}
-
-fn ccswitch_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let desktop = e.home.join(".cc-switch/cc-switch.db").is_file()
-        || e.start_menu.iter().any(|n| n.contains("cc switch"));
-    vec![s("desktop", "桌面版", desktop)]
-}
-
-fn gemini_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let cli = e.home.join(".gemini").is_dir() || has_binary("gemini") || e.roaming.join("npm/gemini.cmd").is_file();
-    vec![s("cli", "CLI", cli)]
-}
-
-fn workbuddy_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let desktop = e.home.join(".workbuddy").is_dir() || e.has_start_menu("workbuddy");
-    vec![s("desktop", "桌面版", desktop)]
-}
-
-fn codebuddy_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let desktop = e.home.join(".codebuddy").is_dir() || e.has_start_menu("codebuddy");
-    vec![s("desktop", "桌面版", desktop)]
-}
-
-fn openclaw_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    vec![s("cli", "CLI", e.home.join(".openclaw").is_dir() || has_binary("openclaw"))]
-}
-
-/// Hermes 在 Windows 上的目录是 %LOCALAPPDATA%\hermes
-fn hermes_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    let cli = e.local.join("hermes").is_dir() || e.home.join(".hermes").is_dir() || has_binary("hermes");
-    vec![s("cli", "CLI", cli)]
-}
-
-fn pi_surfaces(e: &Env) -> Vec<SurfaceInfo> {
-    vec![s("cli", "CLI", e.home.join(".pi").is_dir())]
-}
-
-fn env_set(name: &str) -> bool {
-    std::env::var_os(name).map(|v| !v.is_empty()).unwrap_or(false)
-}
-
-fn extra_surfaces(e: &Env, id: &str) -> Vec<SurfaceInfo> {
-    match id {
-        kimi::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("KIMI_CODE_HOME") || e.home.join(".kimi-code").is_dir() || has_binary("kimi"),
-        )],
-        zcode::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("ZCODE_CONFIG_DIR") || e.home.join(".zcode").is_dir() || has_binary("zcode"),
-        )],
-        qoder::ID => vec![
-            s("cli", "国际版", env_set("QODER_CONFIG_DIR") || e.home.join(".qoder").is_dir() || has_binary("qodercli")),
-            s("cli", "国内版", env_set("QODERCN_CONFIG_DIR") || e.home.join(".qoder-cn").is_dir() || has_binary("qoderclicn")),
-        ],
-        grok_build::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("GROK_CONFIG_DIR") || e.home.join(".grok").is_dir() || has_binary("grok"),
-        )],
-        dsh::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("DSH_HOME") || e.home.join(".dsh").is_dir() || has_binary("dsh"),
-        )],
-        agy::ID => vec![s(
-            "cli",
-            "CLI / 桌面版",
-            env_set("AGY_CONFIG_DIR")
-                || e.home.join(".gemini/config/config.json").is_file()
-                || e.home.join(".gemini/antigravity").is_dir()
-                || e.has_start_menu("antigravity")
-                || has_binary("agy"),
-        )],
-        omp::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("PI_CONFIG_DIR") || e.home.join(".omp").is_dir() || has_binary("omp"),
-        )],
-        mcode::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("MINIMAX_CONFIG_DIR") || e.home.join(".minimax").is_dir() || has_binary("mcode"),
-        )],
-        copilot_cli::ID => vec![s(
-            "cli",
-            "CLI",
-            env_set("COPILOT_PROVIDERS_CONFIG")
-                || env_set("COPILOT_HOME")
-                || e.home.join(".copilot").is_dir()
-                || has_binary("copilot"),
-        )],
-        _ => vec![],
+fn load_install_records(data_dir: Option<&Path>) -> Vec<(String, String, PathBuf)> {
+    let Some(dd) = data_dir else { return Vec::new() };
+    let raw = std::fs::read_to_string(dd.join("tool_installs.json")).unwrap_or_default();
+    let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    let mut out = Vec::new();
+    if let Some(arr) = v.as_array() {
+        for it in arr {
+            let app_id = it.get("app_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let edition_id = it.get("edition_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let dir = it.get("install_dir").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if !app_id.is_empty() && !dir.is_empty() {
+                out.push((app_id, edition_id, PathBuf::from(dir)));
+            }
+        }
     }
+    out
 }
 
 pub fn detect_all(home: &Path) -> Vec<TargetInfo> {
+    detect_all_in(home, None)
+}
+
+pub fn detect_all_in(home: &Path, data_dir: Option<&Path>) -> Vec<TargetInfo> {
     let env = Env::new(home);
+    let reg_apps = crate::toolmgr::plans::read_uninstall_apps();
+    let records = load_install_records(data_dir);
     CATALOG
         .iter()
         .map(|m| {
-            let surfaces = match m.id {
-                id if id == claude::ID => claude_code_surfaces(&env),
-                id if id == claude_desktop::ID => claude_desktop_surfaces(&env),
-                id if id == codex::ID => codex_surfaces(&env),
-                id if id == opencode::ID => opencode_surfaces(&env),
-                id if id == ccswitch::ID => ccswitch_surfaces(&env),
-                id if id == gemini_cli::ID => gemini_surfaces(&env),
-                id if id == workbuddy::ID => workbuddy_surfaces(&env),
-                id if id == codebuddy::ID => codebuddy_surfaces(&env),
-                id if id == openclaw::ID => openclaw_surfaces(&env),
-                id if id == hermes::ID => hermes_surfaces(&env),
-                id if id == pi::ID => pi_surfaces(&env),
-                other => extra_surfaces(&env, other),
-            };
-            let installed = surfaces.iter().any(|x| x.installed)
-                || (m.id == codex::ID && env.home.join(".codex").is_dir())
-                || (m.id == claude::ID && env.home.join(".claude").is_dir());
-
+            let (installed, install_dir) = state_for_card(m, home, &env, &reg_apps, &records);
             let mut notes = Vec::new();
             if m.id == claude::ID && std::env::var("ANTHROPIC_BASE_URL").map(|v| !v.is_empty()).unwrap_or(false) {
                 notes.push("检测到环境变量 ANTHROPIC_BASE_URL，它会覆盖配置文件".to_string());
@@ -469,9 +504,18 @@ pub fn detect_all(home: &Path) -> Vec<TargetInfo> {
                 description: m.desc.into(),
                 path_hint: m.path_hint.into(),
                 installed,
-                supported: m.supported,
+                supported: true,
                 notes,
-                surfaces,
+                surfaces: vec![s(m.kind, m.badge, installed)],
+                group: m.group.into(),
+                group_name: m.group_name.into(),
+                group_order: m.group_order,
+                kind: m.kind.into(),
+                badge: m.badge.into(),
+                app_id: m.app_id.into(),
+                edition_id: m.edition_id.into(),
+                logo: m.logo.into(),
+                install_dir,
             }
         })
         .collect()

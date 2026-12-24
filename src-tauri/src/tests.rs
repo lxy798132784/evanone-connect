@@ -525,23 +525,21 @@ fn fetch_models_openai_style() {
             r#"{"object":"list","data":[{"id":"claude-sonnet-4-6"},{"id":"gpt-5.4-codex"},{"id":"claude-opus-4-6"}]}"#.into(),
         )
     });
-    let r = crate::net::fetch_models(&format!("{}/v1", srv.base), &srv.base, "sk-test-1234567890").unwrap();
+    let r = crate::net::fetch_models(&format!("{}/v1", srv.base), &srv.base, "sk-test-1234567890", "", "openai").unwrap();
     assert_eq!(r.models, vec!["claude-opus-4-6", "claude-sonnet-4-6", "gpt-5.4-codex"]);
     assert!(r.source.ends_with("/v1/models"));
 }
 
 #[test]
 fn fetch_models_falls_back_to_anthropic() {
-    let srv = mock_server(2, |_m, path, _b| {
-        if path == "/models" {
-            (404, r#"{"error":"not found"}"#.into())
-        } else if path == "/v1/models" {
+    let srv = mock_server(3, |_m, path, _b| {
+        if path == "/v1/models" {
             (200, r#"{"data":[{"id":"claude-sonnet-4-6","display_name":"Sonnet"}]}"#.into())
         } else {
-            (404, "{}".into())
+            (404, r#"{"error":"not found"}"#.into())
         }
     });
-    let r = crate::net::fetch_models(&srv.base, &srv.base, "sk-test-1234567890").unwrap();
+    let r = crate::net::fetch_models(&format!("{}/oa", srv.base), &srv.base, "sk-test-1234567890", "", "openai").unwrap();
     assert_eq!(r.models, vec!["claude-sonnet-4-6"]);
     assert!(r.source.ends_with("/v1/models"));
     assert!(!r.tried.is_empty());
@@ -549,8 +547,8 @@ fn fetch_models_falls_back_to_anthropic() {
 
 #[test]
 fn fetch_models_reports_errors_when_both_fail() {
-    let srv = mock_server(2, |_m, _p, _b| (401, r#"{"error":"invalid key"}"#.into()));
-    let e = crate::net::fetch_models(&srv.base, &srv.base, "sk-test-1234567890").unwrap_err();
+    let srv = mock_server(3, |_m, _p, _b| (401, r#"{"error":"invalid key"}"#.into()));
+    let e = crate::net::fetch_models(&srv.base, &srv.base, "sk-test-1234567890", "", "openai").unwrap_err();
     assert!(e.contains("没能获取到模型列表"));
     assert!(e.contains("401"));
 }
@@ -761,7 +759,7 @@ fn real_site_login_wrong_creds() {
 #[test]
 #[ignore]
 fn real_fetch_models_invalid_key() {
-    let e = crate::net::fetch_models("https://api.evanone.com/v1", "https://api.evanone.com", "sk-invalid-probe-000000")
+    let e = crate::net::fetch_models("https://api.evanone.com/v1", "https://api.evanone.com", "sk-invalid-probe-000000", "", "openai")
         .unwrap_err();
     println!("fetch_models err = {e}");
     assert!(e.contains("没能获取到模型列表") && e.contains("401"), "unexpected error: {e}");
@@ -1215,8 +1213,21 @@ fn copilot_cli_byok_merge_and_idempotent() {
 fn catalog_all_supported_and_buildable() {
     let home = tmp_home("catalog");
     let targets = adapters::detect_all(&home);
-    assert_eq!(targets.len(), 20);
+    assert_eq!(targets.len(), 26, "26 independent edition cards expected");
+    assert!(crate::adapters::is_codex_msix_dir("OpenAI.ChatGPT_26.1218.0_x64__2p2nqsd0c76g0"));
+    assert!(crate::adapters::is_codex_msix_dir("openai.codex_1.0_x64__abc"));
+    assert!(!crate::adapters::is_codex_msix_dir("openai.chatgpt.primaryruntime_x64"));
     assert!(targets.iter().all(|t| t.supported), "all catalog entries should be supported");
+    let mut ids = std::collections::BTreeSet::new();
+    let mut editions = std::collections::BTreeSet::new();
+    for t in &targets {
+        assert!(ids.insert(t.id.clone()), "duplicate target id {}", t.id);
+        assert!(editions.insert((t.app_id.clone(), t.edition_id.clone())), "duplicate app/edition for {}", t.id);
+    }
+    // 开源组必须排在最后
+    let max_non_oss = targets.iter().filter(|t| t.group != "opensource").map(|t| t.group_order).max().unwrap_or(0);
+    let min_oss = targets.iter().filter(|t| t.group == "opensource").map(|t| t.group_order).min().unwrap_or(0);
+    assert!(min_oss > max_non_oss, "opensource group must be last");
     for t in &targets {
         let out = adapters::build(&home, &t.id, &ctx());
         if (t.id == claude_desktop::ID && !home.join("AppData/Local/Claude-3p").is_dir())
@@ -1228,6 +1239,60 @@ fn catalog_all_supported_and_buildable() {
         }
         assert!(out.plan.ok, "{} failed: {:?}", t.id, out.plan.error);
     }
+
+    // Qoder 国际 / 国内 / IDE 各自独立：qoder_cn 只写 .qoder-cn，且 target_overrides 按卡片 id 隔离
+    let mut s = Settings::default();
+    let ov = crate::model::TargetOverride {
+        enabled: true,
+        db_path: String::new(),
+        files: vec![crate::model::TargetFileRule { path: "~/.custom-qoder-cn.json".into(), content: r#"{"k":"{{key}}"}"#.into(), format: "json".into(), merge: false }],
+    };
+    s.target_overrides.insert("qoder_cn".into(), ov);
+    let c = Ctx::from("sk-test-1234567890", &s);
+    let cn = adapters::build(&home, "qoder_cn", &c);
+    assert_eq!(cn.plan.files.len(), 1);
+    assert!(cn.plan.files[0].path.contains(".custom-qoder-cn.json"), "override on qoder_cn only affects its own card: {:?}", cn.plan.files);
+    let intl = adapters::build(&home, "qoder", &c);
+    assert!(intl.plan.files.iter().all(|f| !f.path.contains(".custom-qoder-cn.json")));
+    assert!(intl.plan.files.iter().any(|f| f.path.replace('\\', "/").contains(".qoder/settings.json")));
+
+    let cn_default = adapters::build(&home, "qoder_cn", &ctx());
+    assert!(cn_default.plan.files.iter().all(|f| f.path.replace('\\', "/").contains(".qoder-cn/settings.json")), "qoder_cn default path must be .qoder-cn only");
+    let ide_default = adapters::build(&home, "qoder_desktop", &ctx());
+    assert!(ide_default.plan.files.iter().all(|f| f.path.replace('\\', "/").contains(".qoder/settings.json")));
+
+    // Codex wire_api 支持 chat / responses 切换
+    let mut sc = Settings::default();
+    sc.codex_wire_api = "chat".into();
+    let cx = adapters::build(&home, "codex", &Ctx::from("sk-test-1234567890", &sc));
+    assert!(cx.plan.ok);
+}
+
+#[test]
+fn thirdparty_mode_and_key_persistence_rules() {
+    let dir = tmp_home("thirdparty-save").join("data");
+    let mut s = Settings::default();
+    s.login_mode = "thirdparty".into();
+    s.thirdparty_preset = "deepseek".into();
+    s.thirdparty_key = "sk-thirdparty-secret-123456".into();
+    s.provider_name = "DeepSeek".into();
+    s.codex_wire_api = "chat".into();
+    crate::save_settings_impl(&dir, s.clone()).unwrap();
+    let loaded = crate::load_settings_impl(&dir);
+    assert_eq!(loaded.login_mode, "thirdparty");
+    assert_eq!(loaded.thirdparty_preset, "deepseek");
+    assert_eq!(loaded.thirdparty_key, "", "key must not persist unless remember_key is on");
+    let raw = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+    assert!(!raw.contains("sk-thirdparty-secret-123456"));
+
+    s.remember_key = true;
+    crate::save_settings_impl(&dir, s.clone()).unwrap();
+    assert_eq!(crate::load_settings_impl(&dir).thirdparty_key, "sk-thirdparty-secret-123456");
+
+    // 非法 login_mode 归一为 manual
+    s.login_mode = "bogus".into();
+    crate::save_settings_impl(&dir, s).unwrap();
+    assert_eq!(crate::load_settings_impl(&dir).login_mode, "manual");
 }
 
 /* ---------------- 自定义写入规则（路径 / JSON / 预览 / 回滚） ---------------- */

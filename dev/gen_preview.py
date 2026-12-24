@@ -1,12 +1,15 @@
 """生成自包含的界面预览页（模拟 Tauri 后端），用于无头浏览器截图检查 UI。
+直接从后端 CATALOG 与 presets.rs 解析 26 张卡片与 20 套供应商模板，保证 mock 与真实数据一致。
 用法：python dev/gen_preview.py  → 产出 dev/preview-*.html
 """
 import base64
+import json
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 UI = ROOT / "ui"
+SRC = ROOT / "src-tauri" / "src"
 OUT = ROOT / "dev"
 
 MODELS = [
@@ -14,126 +17,346 @@ MODELS = [
     "deepseek-v3.2", "gemini-2.5-pro", "gemini-2.5-flash", "gpt-5.4-codex", "gpt-5.4-mini", "kimi-k2.5",
 ]
 
+
+def split_args(s: str):
+    args, buf = [], []
+    depth = 0
+    in_q = False
+    esc = False
+    for ch in s:
+        if in_q:
+            buf.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_q = False
+        else:
+            if ch == '"':
+                in_q = True
+                buf.append(ch)
+            elif ch in "([{":
+                depth += 1
+                buf.append(ch)
+            elif ch in ")]}":
+                depth -= 1
+                buf.append(ch)
+            elif ch == "," and depth == 0:
+                args.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def parse_val(tok: str, id_map):
+    tok = tok.strip()
+    if tok.startswith("&"):
+        tok = tok[1:].strip()
+    if tok.startswith("["):
+        inner = tok[1:-1]
+        return [parse_val(x, id_map) for x in split_args(inner)] if inner.strip() else []
+    if tok.startswith('"'):
+        return json.loads(tok)
+    if tok.lstrip("-").isdigit():
+        return int(tok)
+    if tok.endswith("::ID"):
+        return id_map[tok.split("::")[0]]
+    raise ValueError(f"unsupported rust token: {tok}")
+
+
+def find_calls(text: str, fn_name: str):
+    res = []
+    for m in re.finditer(rf"(?<![\w]){re.escape(fn_name)}\(", text):
+        start = m.end()
+        i, depth, in_q, esc = start, 1, False, False
+        while i < len(text) and depth > 0:
+            ch = text[i]
+            if in_q:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_q = False
+            else:
+                if ch == '"':
+                    in_q = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+            i += 1
+        res.append(split_args(text[start:i - 1]))
+    return res
+
+
+def load_catalog():
+    id_map = {}
+    for f in (SRC / "adapters").glob("*.rs"):
+        m = re.search(r'pub const ID: &str = "([^"]+)"', f.read_text(encoding="utf-8"))
+        if m:
+            id_map[f.stem] = m.group(1)
+    mod_src = (SRC / "adapters" / "mod.rs").read_text(encoding="utf-8")
+    block = mod_src.split("const CATALOG:")[1].split("pub fn display_name")[0]
+    installed_ids = {
+        "claude_code", "claude_desktop", "codex", "gemini_cli",
+        "codebuddy", "kimi", "workbuddy", "ccswitch", "qoder",
+    }
+    out = []
+    for raw in find_calls(block, "m"):
+        vals = [parse_val(x, id_map) for x in raw]
+        (tid, name, desc, path_hint, group, group_name, group_order,
+         kind, badge, app_id, edition_id, logo) = vals
+        inst = tid in installed_ids
+        install_dir = "" if not inst else ("" if tid in ("claude_desktop",) else f"C:\\Tools\\{tid}")
+        out.append({
+            "id": tid, "name": name, "description": desc, "path_hint": path_hint,
+            "installed": inst, "supported": True, "notes": [],
+            "surfaces": [{"kind": kind, "name": badge, "installed": inst}],
+            "group": group, "group_name": group_name, "group_order": group_order,
+            "kind": kind, "badge": badge, "app_id": app_id, "edition_id": edition_id,
+            "logo": logo, "install_dir": install_dir,
+        })
+    assert len(out) == 26, len(out)
+    return out
+
+
+def load_presets():
+    id_map = {}
+    src = (SRC / "presets.rs").read_text(encoding="utf-8")
+    body = src.split("pub fn presets()")[1].split("pub fn list_provider_presets")[0]
+    out = []
+    for raw in find_calls(body, "p"):
+        v = [parse_val(x, id_map) for x in raw]
+        assert len(v) == 20, len(v)
+        (pid, name, category, category_label, protocol, protocol_label, wire_api,
+         base_openai, base_anthropic, models_url, api_format, model_list,
+         claude_model, codex_model, gemini_model, website_url, api_key_url,
+         key_placeholder, region_tag, note) = v
+        out.append({
+            "id": pid, "name": name, "category": category, "category_label": category_label,
+            "protocol": protocol, "protocol_label": protocol_label, "wire_api": wire_api,
+            "base_openai": base_openai, "base_anthropic": base_anthropic,
+            "models_url": models_url, "api_format": api_format, "model_list": model_list,
+            "claude_model": claude_model, "claude_sonnet": claude_model,
+            "claude_haiku": "", "claude_opus": "", "codex_model": codex_model,
+            "gemini_model": gemini_model, "website_url": website_url, "api_key_url": api_key_url,
+            "key_placeholder": key_placeholder, "region_tag": region_tag, "note": note,
+        })
+    assert len(out) == 20, len(out)
+    return out
+
+
+# 与 toolmgr/plans.rs editions_for 对齐（只列前端需要的展示字段）
+def e(id, label, kind, method_label, supports_custom_dir, default_dir, large_download, note):
+    return dict(id=id, label=label, kind=kind, method_label=method_label,
+                supports_custom_dir=supports_custom_dir, default_dir=default_dir,
+                large_download=large_download, note=note)
+
+
+PROG = "C:\\Users\\19635\\AppData\\Local\\Programs\\"
+EDITION_SPECS = {
+    "claude_code": [e("cli", "Claude Code CLI", "cli", "官方原生二进制（免 Node）", True, "C:\\Users\\19635\\.local\\bin", False, "直接下载官方 claude.exe，写入目录并加入用户 PATH。")],
+    "claude_desktop": [e("desktop", "Claude 桌面版", "desktop", "官方 MSIX 包", False, "", False, "MSIX 由 Windows 统一安装到系统应用目录，不支持自定义目录。")],
+    "codex": [
+        e("cli", "Codex CLI（命令行）", "cli", "官方 GitHub 二进制包（免 Node）", True, PROG + "OpenAI\\Codex\\bin", False, "下载官方 codex.exe 压缩包并解压到所选目录，自动校验并加入 PATH。"),
+        e("desktop", "Codex 桌面版（ChatGPT 应用）", "desktop", "官方 MSIX 包", False, "", True, "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。"),
+    ],
+    "gemini_cli": [e("cli", "Gemini CLI", "cli", "官方 npm 包", True, PROG + "Gemini CLI", False, "通过 npm 全局安装到所选目录；若电脑未装 Node，会自动准备内置便携 Node 22。")],
+    "agy": [
+        e("cli", "Antigravity CLI（命令行）", "cli", "官方原生二进制（SHA512 校验）", True, "C:\\Users\\19635\\AppData\\Local\\agy\\bin", False, "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512，写入所选目录。"),
+        e("desktop", "Antigravity 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "antigravity", True, "Antigravity 桌面 IDE（安装包较大），NSIS 静默安装并支持自定义目录。"),
+    ],
+    "kimi": [
+        e("cli", "Kimi Code CLI（命令行）", "cli", "官方原生二进制（免 Node）", True, "C:\\Users\\19635\\.kimi-code\\bin", False, "下载官方 kimi-code Windows 二进制并校验 SHA256。"),
+        e("desktop", "Kimi Code 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "KimiCode桌面版", False, "Kimi Code 桌面 IDE（NSIS 静默安装）。"),
+    ],
+    "codebuddy": [
+        e("cli", "CodeBuddy CLI（命令行）", "cli", "官方 npm 包（内置 Node 兜底）", True, PROG + "CodeBuddy CLI", False, "安装 CodeBuddy Code 命令行（codebuddy / cbc）。"),
+        e("desktop", "CodeBuddy 桌面 IDE", "desktop", "官方 Inno 安装包", True, PROG + "CodeBuddy桌面IDE", False, "Inno 完全静默安装（/VERYSILENT），支持自定义目录。"),
+    ],
+    "workbuddy": [e("desktop", "WorkBuddy 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "WorkBuddy桌面版", False, "NSIS 静默安装（/S），支持自定义目录。")],
+    "qoder": [
+        e("cli", "Qoder CLI 国际版", "cli", "官方 npm 包", True, PROG + "Qoder CLI", False, "国际版命令行（qodercli / qoder），读取 ~/.qoder 配置。"),
+        e("cli_cn", "Qoder CLI 国内版", "cli", "官方 npm 包", True, PROG + "Qoder CN CLI", False, "国内版命令行（qoderclicn / qodercn），读取 ~/.qoder-cn 配置。"),
+        e("desktop", "Qoder IDE 桌面版", "desktop", "官方 Inno 安装包", True, PROG + "QoderIDE桌面版", False, "Qoder IDE 图形桌面端（Inno 静默安装）。"),
+    ],
+    "dsh": [e("cli", "DeepSeek DSH CLI", "cli", "官方 npm 包", True, PROG + "DSH CLI", False, "通过 npm 安装。")],
+    "mcode": [e("cli", "MiniMax MCode CLI", "cli", "官方安装脚本（自带运行时）", True, "C:\\Users\\19635\\.minimax-code", False, "官方脚本自动准备运行时并生成 mcode.cmd。")],
+    "zcode": [e("desktop", "ZCode 桌面版", "desktop", "官方 NSIS 安装包", True, "C:\\Users\\19635\\AppData\\Local\\Programs\\ZCode", False, "从 Z.ai 官方安装页解析最新桌面安装包并静默安装。")],
+    "grok_build": [e("cli", "Grok Build CLI", "cli", "官方 npm 包", True, PROG + "Grok Build CLI", False, "通过 npm 官方包安装。")],
+    "copilot_cli": [e("cli", "GitHub Copilot CLI", "cli", "官方 npm 包", True, PROG + "Copilot CLI", False, "通过 npm 安装到所选目录。")],
+    "opencode": [e("cli", "OpenCode CLI", "cli", "官方二进制压缩包（免 Node）", True, "C:\\Users\\19635\\.opencode\\bin", False, "默认安装官方稳定 1.x 最新版。")],
+    "openclaw": [e("cli", "OpenClaw CLI", "cli", "官方 npm 包", True, PROG + "OpenClaw", False, "npm 包体积较大，安装时间可能较长。")],
+    "pi": [e("cli", "Pi Coding Agent CLI", "cli", "官方 npm 包", True, PROG + "Pi CLI", False, "通过 npm 安装到所选目录。")],
+    "omp": [e("cli", "OMP Coding Agent CLI", "cli", "官方预编译二进制脚本", True, "C:\\Users\\19635\\AppData\\Local\\omp", False, "官方 install.ps1 -Binary 模式。")],
+    "hermes": [e("cli", "Hermes Agent CLI", "cli", "官方安装脚本（静默参数）", True, "C:\\Users\\19635\\AppData\\Local\\hermes", False, "使用官方 install.ps1 静默安装。")],
+    "ccswitch": [e("desktop", "CC Switch 桌面版", "desktop", "官方便携版 ZIP（原地覆盖更新）", True, PROG + "CC Switch", False, "便携版直接解压覆盖到目标目录。")],
+}
+
+
 MOCK = r"""
 <script>
 const MOCK_MODELS = __MODELS__;
 const MOCK_SETTINGS = {
   provider_name: "Evanone", base_anthropic: "https://api.evanone.com", base_openai: "https://api.evanone.com/v1",
   site_base: "https://evanone.com", username: "", login_mode: "manual",
-  claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "", codex_model: "",
-  opencode_models: [], models: [], disabled_models: [], opencode_auth: "apiKey", remember_key: false, saved_key: ""
+  claude_model: "", claude_opus: "", claude_sonnet: "", claude_haiku: "", codex_model: "", gemini_model: "",
+  opencode_models: [], models: [], disabled_models: [], opencode_auth: "apiKey", remember_key: false, saved_key: "",
+  codex_wire_api: "responses", models_url: "", api_format: "openai", thirdparty_preset: "", thirdparty_key: "",
+  target_overrides: {}
 };
-const MOCK_TARGETS = [{"id":"claude_code","name":"Claude Code","description":"写入 ~/.claude/settings.json 的 env 字段（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN），Claude Code CLI 使用","path_hint":"~/.claude/settings.json","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":true}]},{"id":"claude_desktop","name":"Claude 桌面版","description":"写入 Claude 桌面版的第三方推理（3p）配置：%LOCALAPPDATA%\\Claude-3p\\configLibrary，并把模型列表设为你在上面启用的模型","path_hint":"%LOCALAPPDATA%\\Claude-3p\\configLibrary","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"desktop","name":"桌面版","installed":true}]},{"id":"codex","name":"Codex","description":"写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json（CLI / 桌面版 / Codex++ 共用）","path_hint":"~/.codex/config.toml","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false},{"kind":"desktop","name":"桌面版","installed":true},{"kind":"host","name":"Codex++","installed":true}]},{"id":"opencode","name":"OpenCode","description":"在 ~/.config/opencode/opencode.json 注册 evanone 供应商并设为默认模型","path_hint":"~/.config/opencode/opencode.json","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"ccswitch","name":"CC Switch","description":"把 Evanone 写入 CC Switch 的供应商列表（Claude + Codex 两组），在 CC Switch 里点启用","path_hint":"~/.cc-switch/cc-switch.db","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"desktop","name":"桌面版","installed":true}]},{"id":"gemini_cli","name":"Gemini CLI","description":"写入 ~/.gemini/.env：GEMINI_API_KEY、GOOGLE_GEMINI_BASE_URL、GEMINI_MODEL","path_hint":"~/.gemini/.env","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":true}]},{"id":"workbuddy","name":"WorkBuddy","description":"写入 ~/.workbuddy/models.json：为每个启用的模型加一条自定义模型（Evanone）","path_hint":"~/.workbuddy/models.json","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"desktop","name":"桌面版","installed":true}]},{"id":"codebuddy","name":"CodeBuddy","description":"写入 ~/.codebuddy/models.json：为每个启用的模型加一条自定义模型（Evanone）","path_hint":"~/.codebuddy/models.json","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"desktop","name":"桌面版","installed":true}]},{"id":"openclaw","name":"OpenClaw","description":"写入 ~/.openclaw/openclaw.json（JSON5）：models.providers.evanone 并把默认模型指向 evanone","path_hint":"~/.openclaw/openclaw.json","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"hermes","name":"Hermes","description":"写入 %LOCALAPPDATA%\\hermes\\config.yaml：model 块 + custom_providers 新增 Evanone","path_hint":"%LOCALAPPDATA%\\hermes\\config.yaml","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"pi","name":"pi","description":"写入 ~/.pi/agent/models.json 的 providers.evanone（baseUrl / api / apiKey / models）","path_hint":"~/.pi/agent/models.json","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"kimi","name":"Kimi Code","description":"写入 ~/.kimi-code/config.toml 的 [providers.evanone]、[models.\"evanone/*\"] 与 default_model","path_hint":"~/.kimi-code/config.toml","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"zcode","name":"ZCode","description":"写入 ~/.zcode/v2/provider_config.json 的 providerConfigRules.providerRules 个人供应商层","path_hint":"~/.zcode/v2/provider_config.json","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"qoder","name":"Qoder","description":"写入 Qoder CLI 的 settings.json（国际版 ~/.qoder 与国内版 ~/.qoder-cn）的 providers.evanone","path_hint":"~/.qoder / ~/.qoder-cn/settings.json","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"国际版","installed":false},{"kind":"cli","name":"国内版","installed":false}]},{"id":"grok_build","name":"Grok Build","description":"写入 ~/.grok/config.toml 的 [models].default 与 [model.\"evanone/*\"]","path_hint":"~/.grok/config.toml","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"dsh","name":"DeepSeek Harness","description":"写入 ~/.dsh/.credentials.yaml 与各 profile 的 cordis.patch.yml（llm-pi-ai 供应商）","path_hint":"~/.dsh/.credentials.yaml + cordis.patch.yml","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":true}]},{"id":"agy","name":"Antigravity","description":"写入 ~/.gemini/config/config.json 的 Enterprise Gateway（gateway 与 models）","path_hint":"~/.gemini/config/config.json","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI / 桌面版","installed":true}]},{"id":"omp","name":"Oh My Pi (omp)","description":"写入 ~/.omp/agent/models.yml 的 providers.evanone","path_hint":"~/.omp/agent/models.yml","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"mcode","name":"MCode","description":"写入 ~/.minimax/config.yaml 的 custom_provider.evanone","path_hint":"~/.minimax/config.yaml","installed":false,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":false}]},{"id":"copilot_cli","name":"GitHub Copilot CLI","description":"写入 ~/.copilot/providers.json 的 providers / models（BYOK 自带模型）","path_hint":"~/.copilot/providers.json","installed":true,"supported":true,"notes":[],"surfaces":[{"kind":"cli","name":"CLI","installed":true}]}];
-const MOCK_PLANS = [
-  { id: "claude_code", name: "Claude Code", ok: true, error: null, files: [{ path: "C:\\Users\\19635\\.claude\\settings.json", action: "modify", changes: [
-      { field: "env.ANTHROPIC_BASE_URL", before: "（未设置）", after: "https://api.evanone.com" },
-      { field: "env.ANTHROPIC_AUTH_TOKEN", before: "（未设置）", after: "sk-e••••9f2c" },
-      { field: "env.ANTHROPIC_MODEL", before: "（未设置）", after: "claude-sonnet-4-6" } ], note: null }],
-    warnings: [], hint: "重新打开 Claude Code（或新开一个终端）后生效。" },
-  { id: "claude_desktop", name: "Claude 桌面版", ok: true, error: null, files: [
-      { path: "C:\\Users\\19635\\AppData\\Local\\Claude-3p\\claude_desktop_config.json", action: "modify", changes: [{ field: "deploymentMode", before: "1p", after: "3p" }], note: "开启第三方推理（3p）模式；其他偏好项保持不变" },
-      { path: "C:\\Users\\19635\\AppData\\Local\\Claude-3p\\configLibrary\\3f9a1c2e-....json", action: "create", changes: [{ field: "configLibrary/3f9a1c2e.json", before: "（不存在）", after: "新增供应商配置（gateway）：6 个模型" }], note: "inferenceProvider = gateway，baseUrl = https://api.evanone.com，模型 6 个" },
-      { path: "C:\\Users\\19635\\AppData\\Local\\Claude-3p\\configLibrary\\_meta.json", action: "modify", changes: [{ field: "_meta.json · appliedId", before: "00000000-...-157210（CC Switch）", after: "3f9a1c2e-...（Evanone）" }], note: null }],
-    warnings: [], hint: "完全退出并重新打开 Claude 桌面版后生效（第三方推理模式）。" },
-  { id: "codex", name: "Codex", ok: true, error: null, files: [
-      { path: "C:\\Users\\19635\\.codex\\config.toml", action: "modify", changes: [
-        { field: "model_provider", before: "custom", after: "evanone" },
-        { field: "model", before: "gpt-5.5", after: "gpt-5.4-codex" },
-        { field: "model_providers.evanone", before: "（不存在）", after: "新增：base_url = https://api.evanone.com/v1，wire_api = responses" } ], note: null }],
-    warnings: ["如你同时使用 ChatGPT 官方登录，本次会替换 ~/.codex/auth.json 里的 OPENAI_API_KEY（原文件已备份，可随时回滚）。"], hint: "完全退出并重新打开 Codex 后生效。" },
-  { id: "ccswitch", name: "CC Switch", ok: true, error: null, files: [{ path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", action: "db", changes: [
-      { field: "providers[evanone-claude]", before: "（不存在）", after: "新增 Evanone（Claude Code 分组）" },
-      { field: "providers[evanone-codex]", before: "（不存在）", after: "新增 Evanone（Codex 分组）" } ], note: "写入位置：CC Switch 数据库的 providers 表（evanone-claude / evanone-codex）" }],
-    warnings: ["检测到 CC Switch 正在运行：导入后请重启 CC Switch，新的供应商才会出现。"], hint: "打开 CC Switch，在 Claude / Codex 分组里选择 Evanone 并启用。" }
-];
-const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code", ok: true }, { id: "codex", name: "Codex", ok: true }] }];
-
-
-const MOCK_EDITION_MAP = {
-  codex: [
-    { id: "cli", label: "Codex CLI（命令行）", kind: "cli", method_label: "官方 GitHub 二进制包（免 Node）", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin", large_download: false, note: "下载官方 codex.exe 压缩包并解压到所选目录，自动校验并加入 PATH。" },
-    { id: "desktop", label: "Codex 桌面版（ChatGPT 应用）", kind: "desktop", method_label: "官方 MSIX 包", supports_custom_dir: false, default_dir: "", large_download: true, note: "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。" }
-  ],
-  qoder: [
-    { id: "cli", label: "Qoder CLI 国际版", kind: "cli", method_label: "官方 npm 包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\Qoder CLI", large_download: false, note: "国际版命令行（qodercli）。" },
-    { id: "cli_cn", label: "Qoder CLI 国内版", kind: "cli", method_label: "官方 npm 包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\Qoder CN CLI", large_download: false, note: "国内版命令行（qoderclicn）。" },
-    { id: "desktop", label: "Qoder IDE 桌面版", kind: "desktop", method_label: "官方 Inno 安装包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\Qoder IDE", large_download: false, note: "Qoder IDE 图形桌面端。" }
-  ],
-  agy: [
-    { id: "cli", label: "Antigravity CLI（命令行）", kind: "cli", method_label: "官方原生二进制（SHA512 校验）", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\agy\\bin", large_download: false, note: "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512。" },
-    { id: "desktop", label: "Antigravity 桌面版", kind: "desktop", method_label: "官方 NSIS 安装包", supports_custom_dir: true, default_dir: "C:\\Users\\19635\\AppData\\Local\\Programs\\antigravity", large_download: true, note: "NSIS 静默安装并支持自定义目录。" }
-  ]
+const MOCK_TARGETS = __TARGETS__;
+const MOCK_PRESETS = __PRESETS__;
+const MOCK_EDITION_SPECS = __EDITION_SPECS__;
+const MOCK_VERSIONS = {
+  "claude_code/cli": ["2.1.350", "2.1.358"],
+  "codex/cli": ["0.175.0", "0.180.0"],
+  "codex/desktop": ["26.1218.5643.0", "26.1218.6710.0"],
+  "agy/cli": ["", "1.6.4"],
+  "agy/desktop": ["2.43.0", "2.43.1"],
+  "qoder/cli": ["", "1.2.5"],
+  "qoder/cli_cn": ["1.2.0", "1.2.5"],
+  "qoder/desktop": ["", "1.106.3"]
 };
+const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code CLI", ok: true }, { id: "codex", name: "Codex CLI", ok: true }] }];
+
 let MOCK_TOOL_TASKS = [];
 let MOCK_TASK_SEQ = 0;
-let MOCK_LATEST_MAP = {
-  codex: { cli: ["0.175.0", "0.180.0", false], desktop: ["26.1218.5643.0", "26.1218.6710.0", true] },
-  agy: { cli: ["", "1.6.4", false], desktop: ["2.43.0", "2.43.1", true] },
-  qoder: { cli: ["", "1.2.5", false], cli_cn: ["1.2.0", "1.2.5", true], desktop: ["", "1.106.3", false] },
-  claude_code: { cli: ["2.1.350", "2.1.358", true] },
-  claude_desktop: { desktop: ["19.56994.1.0", "19.39161.7", false] }
-};
-function mockInspectEditions(appId) {
-  const t = MOCK_TARGETS.find(x => x.id === appId) || { installed: false, surfaces: [] };
-  let list = MOCK_EDITION_MAP[appId];
-  if (!list) {
-    const isDesk = t.surfaces && t.surfaces[0] && t.surfaces[0].kind === "desktop";
-    list = [{ id: isDesk ? "desktop" : "cli", label: t.name + (isDesk ? " 桌面版" : " CLI"), kind: isDesk ? "desktop" : "cli", method_label: isDesk ? "官方 NSIS 安装包" : "官方原生二进制（免 Node）", supports_custom_dir: true, default_dir: "C:\\Tools\\" + appId, large_download: false, note: "模拟安装说明。" }];
-  }
-  return list.map(e => {
-    const spec = (MOCK_LATEST_MAP[appId] || {})[e.id];
-    const inst = spec ? (spec[0] !== "" || spec[2]) : (appId === "agy" && e.id === "desktop") || (appId === "codex" && e.id === "desktop") || (appId === "claude_code");
-    const lv = spec ? spec[0] : (inst ? "1.0.0" : "");
-    const rv = spec ? spec[1] : "2.5.0";
+function cardForApp(appId, editionId) {
+  return MOCK_TARGETS.find(x => x.app_id === appId && x.edition_id === editionId) || MOCK_TARGETS.find(x => x.id === appId) || null;
+}
+function mockInspectEditions(appId, editionId) {
+  const specs = (MOCK_EDITION_SPECS[appId] || []).filter(e => !editionId || e.id === editionId);
+  return specs.map(e => {
+    const card = cardForApp(appId, e.id);
+    const inst = card ? !!card.installed : false;
+    const pair = MOCK_VERSIONS[appId + "/" + e.id] || ["1.0.0", "1.2.0"];
     const runningTask = MOCK_TOOL_TASKS.find(x => x.app_id === appId && x.edition_id === e.id && x.status === "running");
     return Object.assign({}, e, {
-      installed: !!inst, local_version: lv, latest_version: rv,
-      update_available: !!(inst && spec && spec[2]),
-      running: !!runningTask, task_status: runningTask ? runningTask.status : "", task_percent: runningTask ? runningTask.percent : 0, task_stage: runningTask ? runningTask.stage : ""
+      installed: inst,
+      local_version: inst ? (pair[0] || "1.0.0") : "",
+      latest_version: pair[1],
+      update_available: !!(inst && pair[0] && pair[0] !== pair[1]),
+      running: !!runningTask, task_status: runningTask ? runningTask.status : "",
+      task_percent: runningTask ? runningTask.percent : 0, task_stage: runningTask ? runningTask.stage : ""
     });
   });
+}
+function mockMakeTask(appId, editionId, mode, dir) {
+  const ed = mockInspectEditions(appId, editionId)[0] || { label: editionId, large_download: false };
+  const card = cardForApp(appId, editionId);
+  const pair = MOCK_VERSIONS[appId + "/" + editionId] || ["1.0.0", "1.2.0"];
+  MOCK_TASK_SEQ += 1;
+  const isUn = mode === "uninstall";
+  return {
+    task_id: "mock-task-" + MOCK_TASK_SEQ, app_id: appId, edition_id: editionId,
+    edition_label: ed.label, mode, status: "running",
+    stage: isUn ? "正在卸载程序本体" : "准备安装环境", percent: 2,
+    downloaded_bytes: 0, total_bytes: ed.large_download ? 850000000 : 48000000,
+    logs: [(isUn ? "开始卸载 " : "开始安装 ") + (card ? card.name : appId) + "（" + ed.label + "）",
+           isUn ? "保留所有配置文件与用户数据" : "目标目录：" + (dir || ed.default_dir || "Windows 系统应用目录")],
+    error: null, version_before: ed.installed ? (pair[0] || "1.0.0") : "", version_after: "",
+    install_dir: dir || ed.default_dir || (card && card.install_dir) || "Windows 系统应用目录",
+    started_at: Date.now(), finished_at: null, _ticks: 0
+  };
 }
 function mockAdvanceTasks() {
   for (const t of MOCK_TOOL_TASKS) {
     if (t.status !== "running") continue;
     t._ticks = (t._ticks || 0) + 1;
+    const isUn = t.mode === "uninstall";
     if (t._ticks >= 5) {
       if (window.__mockFailNext) {
         window.__mockFailNext = false;
-        t.status = "error"; t.stage = "安装失败"; t.error = "模拟下载超时：network timeout while fetching installer（可切换国内镜像加速重试）";
+        t.status = "error";
+        t.stage = isUn ? "卸载失败" : "安装失败";
+        t.error = "模拟下载超时：network timeout（可切换国内镜像加速或稍后重试）";
         t.finished_at = Date.now();
-        t.logs.push("curl: (28) Operation timed out after 20000 milliseconds", "✘ 安装失败：" + t.error);
+        t.logs.push("curl: (28) Operation timed out", "✘ 任务失败：" + t.error);
       } else {
-        t.status = "done"; t.stage = "完成"; t.percent = 100;
-        t.downloaded_bytes = t.total_bytes || 50000000;
-        t.version_after = t.version_before ? "9.9.9" : "9.9.9";
+        t.status = "done";
+        t.stage = isUn ? "卸载完成（已保留个人配置）" : "完成";
+        t.percent = 100;
+        t.downloaded_bytes = isUn ? 0 : (t.total_bytes || 50000000);
+        t.version_after = isUn ? "" : (t.version_before || "9.9.9");
         t.finished_at = Date.now();
-        t.logs.push("下载完成，SHA256 校验通过", "静默安装参数已执行，退出码 0", "✔ 安装完成", "可执行文件已就绪");
-        const mt = MOCK_TARGETS.find(x => x.id === t.app_id);
-        if (mt) { mt.installed = true; (mt.surfaces || []).forEach(sf => { sf.installed = true; }); }
+        t.logs = isUn
+          ? ["已执行官方静默卸载参数（退出码 0）", "已移除程序文件与启动器", "已保留用户配置目录与历史数据", "✔ 卸载完成"]
+          : ["下载完成，SHA256 校验通过", "静默安装参数已执行，退出码 0", "✔ 安装完成", "可执行文件已就绪"];
+        const mt = cardForApp(t.app_id, t.edition_id);
+        if (mt) {
+          mt.installed = !isUn;
+          (mt.surfaces || []).forEach(sf => { sf.installed = !isUn; });
+          if (isUn) mt.install_dir = "";
+          else if (!mt.install_dir) mt.install_dir = t.install_dir || ("C:\\Tools\\" + mt.id);
+        }
       }
     } else {
       t.percent = [8, 22, 48, 76][t._ticks - 1] || 85;
-      t.stage = t._ticks < 4 ? "正在下载安装包" : "正在静默安装（无弹窗）";
-      t.downloaded_bytes = Math.round((t.total_bytes || 50000000) * (t.percent / 100));
-      t.logs.push(`[mock] 下载进度 ${Math.round(t.percent)}%`);
+      t.stage = isUn
+        ? (t._ticks < 3 ? "正在运行官方卸载器" : "正在清理程序文件与启动器")
+        : (t._ticks < 4 ? "正在下载安装包" : "正在静默安装（无弹窗）");
+      t.downloaded_bytes = isUn ? 0 : Math.round((t.total_bytes || 50000000) * (t.percent / 100));
+      t.logs.push(`[mock] ${t.stage} ${Math.round(t.percent)}%`);
     }
   }
 }
+window.__mockTasks = MOCK_TOOL_TASKS;
+window.__mockSetCardInstalled = (id, inst) => {
+  const c = MOCK_TARGETS.find(x => x.id === id);
+  if (c) { c.installed = !!inst; (c.surfaces || []).forEach(s => s.installed = !!inst); }
+  return c;
+};
+window.__mockPushRunning = (appId, editionId, mode) => {
+  const t = mockMakeTask(appId, editionId, mode || "install");
+  t.percent = 42; t._ticks = 2; t.stage = mode === "uninstall" ? "正在运行官方卸载器" : "正在下载安装包";
+  MOCK_TOOL_TASKS.push(t);
+  return t.task_id;
+};
 
-let MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(Object.assign({ target_overrides: {} }, MOCK_SETTINGS)));
+let MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(MOCK_SETTINGS));
 const MOCK_EXISTING = { env: { OLD: "1", KEEP: "yes", ANTHROPIC_AUTH_TOKEN: "sk-old-00001111" }, permissions: { allow: ["Bash(ls)"] } };
 function mockMerge(t, p) { const o = Object.assign({}, t); for (const k of Object.keys(p)) { if (p[k] === null) delete o[k]; else if (typeof p[k] === "object" && !Array.isArray(p[k]) && typeof o[k] === "object") o[k] = mockMerge(o[k], p[k]); else o[k] = p[k]; } return o; }
 function maskKey(s, key) { return key && key.length > 10 ? s.split(key).join(key.slice(0,4) + "••••" + key.slice(-4)) : s; }
+function mockBuildPlans(targetIds, st) {
+  return targetIds.map(id => {
+    const t = MOCK_TARGETS.find(x => x.id === id) || { name: id, path_hint: "~/.config/" + id + ".json" };
+    const isOai = t.path_hint.includes("toml") || t.id.includes("codex");
+    return {
+      id, name: t.name, ok: true, error: null,
+      files: [{ path: "C:\\Users\\19635\\" + t.path_hint.replace(/^~\//, "").replace(/%LOCALAPPDATA%/i, "AppData/Local"), action: "modify", changes: [
+        { field: isOai ? "model_providers.evanone.base_url" : "env.ANTHROPIC_BASE_URL", before: "https://api.anthropic.com", after: isOai ? st.base_openai : st.base_anthropic },
+        { field: isOai ? "model_providers.evanone.wire_api" : "env.ANTHROPIC_AUTH_TOKEN", before: "（未设置）", after: isOai ? (st.codex_wire_api || "responses") : "sk-e••••9f2c" },
+        { field: "model", before: "（默认）", after: st.claude_model || st.codex_model || (st.models && st.models[0]) || "auto" }
+      ], note: null }],
+      warnings: [], hint: "重启应用后生效。"
+    };
+  });
+}
+
 window.__TAURI__ = { core: { invoke: async (cmd, args) => {
   if (cmd === "load_settings") return JSON.parse(JSON.stringify(MOCK_SETTINGS_LIVE));
   if (cmd === "save_settings") { MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(args.settings)); return null; }
+  if (cmd === "list_provider_presets") return JSON.parse(JSON.stringify(MOCK_PRESETS));
   if (cmd === "open_external") { window.__openedUrls = window.__openedUrls || []; window.__openedUrls.push(args.url); return null; }
+  if (cmd === "open_target_location") {
+    const c = MOCK_TARGETS.find(x => x.id === args.targetId);
+    const dir = (c && (c.install_dir || c.path_hint)) || ("C:\\Mock\\" + args.targetId);
+    window.__openedPaths = window.__openedPaths || [];
+    window.__openedPaths.push({ targetId: args.targetId, dir });
+    return dir;
+  }
   if (cmd === "get_target_draft") {
     if (args.id === "ccswitch") return { id: args.id, name: "CC Switch", is_ccswitch: true, db_path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", files: [], warnings: [], note: "CC Switch 写入 SQLite 数据库（providers 表），可自定义数据库路径。" };
-    if (args.id === "codex") return { id: "codex", name: "Codex", is_ccswitch: false, db_path: "", warnings: [], note: "预填模板", files: [
-      { path: "C:\\Users\\19635\\.codex\\config.toml", format: "toml", merge: false, content: 'model_provider = "evanone"\nmodel = "gpt-5.4"\n\n[model_providers.evanone]\nbase_url = "' + args.settings.base_openai + '"\n' },
-      { path: "C:\\Users\\19635\\.codex\\evanone-model-catalog.json", format: "json", merge: false, content: JSON.stringify({ models: [{ slug: "gpt-5.4" }] }, null, 2) }
+    const isToml = args.id.includes("codex") || args.id.includes("kimi");
+    if (isToml) return { id: args.id, name: args.id, is_ccswitch: false, db_path: "", warnings: [], note: "预填模板", files: [
+      { path: "C:\\Users\\19635\\.codex\\config.toml", format: "toml", merge: false, content: 'model_provider = "evanone"\n\n[model_providers.evanone]\nbase_url = "' + args.settings.base_openai + '"\nwire_api = "' + (args.settings.codex_wire_api || "responses") + '"\n' }
     ] };
     return { id: args.id, name: args.id, is_ccswitch: false, db_path: "", warnings: [], note: "预填模板（已包含原有配置）", files: [
       { path: "C:\\Users\\19635\\.claude\\settings.json", format: "json", merge: false, content: JSON.stringify({ env: { ANTHROPIC_BASE_URL: args.settings.base_anthropic, ANTHROPIC_AUTH_TOKEN: args.key || "sk-evanone-demo-key-00009f2c" }, permissions: { allow: ["Bash(ls)"] } }, null, 2) }
@@ -141,7 +364,7 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
   }
   if (cmd === "preview_target_override") {
     const key = args.key || "";
-    const sub = (s) => String(s).replace(/\{\{key\}\}/g, key).replace(/\{\{base_openai\}\}/g, args.settings.base_openai || "").replace(/\{\{base_anthropic\}\}/g, args.settings.base_anthropic || "");
+    const sub = (s) => String(s).replace(/\{\{key\}\}/g, key).replace(/\{\{base_openai\}\}/g, args.settings.base_openai || "").replace(/\{\{base_anthropic\}\}/g, args.settings.base_anthropic || "").replace(/\{\{codex_wire_api\}\}/g, args.settings.codex_wire_api || "responses");
     const ov = args.overrideCfg || {};
     if (ov.db_path !== undefined && args.id === "ccswitch" && (!ov.files || !ov.files.length)) {
       return { id: args.id, name: "CC Switch", ok: true, error: null, warnings: [], hint: null,
@@ -159,14 +382,12 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
         try { JSON.parse(after); } catch (e) { return { id: args.id, name: args.id, ok: false, error: r.path + " 的内容不是合法 JSON：" + e.message, files: [], details: [], warnings: [] }; }
         if (r.merge) {
           const merged = mockMerge(MOCK_EXISTING, JSON.parse(after));
-          const beforeStr = JSON.stringify(MOCK_EXISTING);
           after = JSON.stringify(merged, null, 2);
           changes = [{ field: "env.ANTHROPIC_AUTH_TOKEN", before: "sk-o••••1111", after: maskKey(key, key) || "sk-..." }, { field: "env.OLD", before: "1", after: merged.env.OLD === undefined ? "（已删除）" : merged.env.OLD }];
         } else {
           changes = [{ field: "env.ANTHROPIC_BASE_URL", before: "https://api.anthropic.com", after: args.settings.base_anthropic }];
         }
       } else if (fmt === "toml") {
-        if (after.includes("=") === false && after.trim().startsWith("{")) { /* allow */ }
         if (after.includes("INVALID_TOML")) return { id: args.id, name: args.id, ok: false, error: "TOML 解析失败", files: [], details: [], warnings: [] };
       }
       const act = after === JSON.stringify(MOCK_EXISTING, null, 2) ? "unchanged" : "modify";
@@ -176,23 +397,21 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     return { id: args.id, name: args.id, ok: true, error: null, files, details, warnings: ov.files.length ? ["当前使用「自定义写入」规则"] : [], hint: null };
   }
   if (cmd === "inspect_tool_install") {
-    const appId = args.appId;
-    return { app_id: appId, name: (MOCK_TARGETS.find(t => t.id === appId) || {}).name || appId, editions: mockInspectEditions(appId) };
+    const eds = mockInspectEditions(args.appId, args.editionId);
+    return { app_id: args.appId, name: (eds[0] || {}).label || args.appId, editions: eds };
   }
   if (cmd === "start_tool_install") {
-    const ed = mockInspectEditions(args.appId).find(e => e.id === args.editionId) || { label: args.editionId };
-    const verPair = (MOCK_LATEST_MAP[args.appId] || {})[args.editionId] || ["", "1.0.0"];
-    MOCK_TASK_SEQ += 1;
-    const t = {
-      task_id: "mock-task-" + MOCK_TASK_SEQ, app_id: args.appId, edition_id: args.editionId,
-      edition_label: ed.label, mode: args.mode || "install", status: "running", stage: "准备安装环境", percent: 2,
-      downloaded_bytes: 0, total_bytes: ed.large_download ? 850000000 : 48000000,
-      logs: ["开始安装 " + args.appId + "（" + ed.label + "）", "目标目录：" + (args.dir || "Windows 系统应用目录")],
-      error: null, version_before: verPair[0] || "", version_after: "",
-      install_dir: args.dir || "Windows 系统应用目录", started_at: Date.now(), finished_at: null, _ticks: 0
-    };
+    const ed = mockInspectEditions(args.appId, args.editionId)[0] || { label: args.editionId };
+    const t = mockMakeTask(args.appId, args.editionId, args.mode || (ed.installed ? "update" : "install"), args.dir);
     MOCK_TOOL_TASKS.push(t);
-    return Object.assign({}, t);
+    return JSON.parse(JSON.stringify(t));
+  }
+  if (cmd === "uninstall_tool_app") {
+    const c = MOCK_TARGETS.find(x => x.id === args.targetId);
+    if (!c || !c.installed) throw new Error("当前版本未安装，无法卸载");
+    const t = mockMakeTask(c.app_id, c.edition_id, "uninstall", c.install_dir);
+    MOCK_TOOL_TASKS.push(t);
+    return JSON.parse(JSON.stringify(t));
   }
   if (cmd === "get_tool_task") {
     mockAdvanceTasks();
@@ -201,7 +420,7 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
   }
   if (cmd === "list_tool_tasks") {
     mockAdvanceTasks();
-    return JSON.parse(JSON.stringify(MOCK_TOOL_TASKS.filter(t => t.status === "running" || Date.now() - t.finished_at < 900000).slice(-20)));
+    return JSON.parse(JSON.stringify(MOCK_TOOL_TASKS.filter(t => t.status === "running" || (t.finished_at && Date.now() - t.finished_at < 900000)).slice(-20)));
   }
   if (cmd === "pick_install_dir") {
     window.__pickedDirs = window.__pickedDirs || [];
@@ -209,16 +428,24 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     return window.__mockPickedPath !== undefined ? window.__mockPickedPath : "D:\\CustomTools\\PickedApp";
   }
   if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect" };
-  if (cmd === "detect_targets") return MOCK_TARGETS;
+  if (cmd === "detect_targets") return JSON.parse(JSON.stringify(MOCK_TARGETS));
   if (cmd === "site_login") return { ok: true, access_token: "tok", notice: null,
     user: { id: 7, username: "lxy798132784", display_name: "lxy", quota: 12345000, used_quota: 2500000, balance: 24.69, group: "default" },
     keys: [ { id: 1, name: "默认 Key", key: "sk-evanone-demo-key-00009f2c", masked: "sk-e••••9f2c", status: 1, unlimited_quota: true, remain_quota: 0 },
             { id: 2, name: "给 Claude Code 用", key: "sk-evanone-demo-key-1111abcd", masked: "sk-e••••abcd", status: 1, unlimited_quota: false, remain_quota: 5000000 } ] };
-  if (cmd === "fetch_models") return { models: MOCK_MODELS, source: "https://api.evanone.com/v1/models", tried: [] };
-  if (cmd === "preview_import") return MOCK_PLANS.filter(p => args.targets.includes(p.id));
+  if (cmd === "fetch_models") {
+    const st = args.settings || {};
+    window.__fetchCalls = window.__fetchCalls || [];
+    window.__fetchCalls.push({ key: args.key, base_openai: st.base_openai, models_url: st.models_url, api_format: st.api_format });
+    const list = st.api_format === "gemini" ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"]
+      : st.base_openai && st.base_openai.includes("deepseek") ? ["deepseek-chat", "deepseek-reasoner"]
+      : MOCK_MODELS;
+    return { models: list, source: (st.models_url || st.base_openai || "https://api.evanone.com/v1") + (st.models_url ? "" : "/models"), tried: [] };
+  }
+  if (cmd === "preview_import") return mockBuildPlans(args.targets, args.settings);
   if (cmd === "apply_import") return { tx_id: "1790000000000-abc123", can_rollback: true,
-    results: MOCK_PLANS.filter(p => args.targets.includes(p.id)).map(p => ({ id: p.id, name: p.name, ok: true, message: "已写入 " + p.files.length + " 处配置。", details: [p.hint, ...p.warnings] })) };
-  if (cmd === "rollback_transaction") return [{ id: "claude_code", name: "Claude Code", ok: true, message: "已恢复到导入前的状态。", details: [] }];
+    results: mockBuildPlans(args.targets, args.settings).map(p => ({ id: p.id, name: p.name, ok: true, message: "已写入 " + p.files.length + " 处配置。", details: [p.hint] })) };
+  if (cmd === "rollback_transaction") return [{ id: "claude_code", name: "Claude Code CLI", ok: true, message: "已恢复到导入前的状态。", details: [] }];
   if (cmd === "list_transactions") return MOCK_TX;
   return null;
 } } };
@@ -249,9 +476,22 @@ window.addEventListener("load", () => {
     } else if (AUTO === "install") {
       document.querySelector('.nav-item[data-nav="targets"]').click();
       document.querySelector('#targetFilter button[data-filter="all"]').click();
-      setTimeout(() => document.querySelector('#targets .target[data-id="codex"] .t-install').click(), 350);
+      setTimeout(() => document.querySelector('#targets .target[data-id="codex_desktop"] .t-install').click(), 350);
+    } else if (AUTO === "targets") {
+      document.querySelector('.nav-item[data-nav="targets"]').click();
+      document.querySelector('#targetFilter button[data-filter="all"]').click();
+    } else if (AUTO === "thirdparty") {
+      document.querySelector('#modeSwitch button[data-mode="thirdparty"]').click();
+      setTimeout(() => {
+        const card = document.querySelector('.tp-card[data-pid="deepseek"]');
+        if (card) card.click();
+      }, 300);
+    } else if (AUTO === "uninstall") {
+      document.querySelector('.nav-item[data-nav="targets"]').click();
+      document.querySelector('#targetFilter button[data-filter="all"]').click();
+      setTimeout(() => document.querySelector('#targets .target[data-id="codex"] .t-uninstall').click(), 350);
     }
-  }, 400);
+  }, 450);
 });
 </script>
 """
@@ -270,7 +510,13 @@ def build(name: str, auto: str) -> None:
         '<span class="logo">' + re.sub(r"<svg ", '<svg width="46" height="46" ', svg, count=1) + "</span>",
     )
     html = html.replace('<link rel="stylesheet" href="style.css" />', '<base href="../ui/" />\n  <style>\n' + css + '\n</style>')
-    mock = MOCK.replace("__MODELS__", repr(MODELS)).replace("__AUTO__", '"' + auto + '"')
+    mock = (
+        MOCK.replace("__MODELS__", json.dumps(MODELS, ensure_ascii=False))
+        .replace("__TARGETS__", json.dumps(load_catalog(), ensure_ascii=False))
+        .replace("__PRESETS__", json.dumps(load_presets(), ensure_ascii=False))
+        .replace("__EDITION_SPECS__", json.dumps(EDITION_SPECS, ensure_ascii=False))
+        .replace("__AUTO__", json.dumps(auto))
+    )
     html = html.replace('<script src="app.js"></script>', mock + "\n<script>\n" + js + "\n</script>")
     (OUT / name).write_text(html, encoding="utf-8")
     print("written", name, len(html))
@@ -281,3 +527,6 @@ if __name__ == "__main__":
     build("preview-account.html", "account")
     build("preview-modal.html", "modal")
     build("preview-install.html", "install")
+    build("preview-targets.html", "targets")
+    build("preview-thirdparty.html", "thirdparty")
+    build("preview-uninstall.html", "uninstall")

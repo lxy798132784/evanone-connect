@@ -98,6 +98,7 @@
               <div class="mode-switch" id="modeSwitch">
                 <button data-mode="account" type="button">账号登录本站</button>
                 <button data-mode="manual" type="button">手动粘贴 Key</button>
+                <button data-mode="thirdparty" type="button">第三方站点</button>
               </div>
             </div>
 
@@ -130,18 +131,81 @@
                 </label>
               </div>
               <p class="field-help">填入 Key 后会自动拉取可用模型，并自动勾选本机已检测到的客户端。勾选「记住 Key」才会明文保存在本机。</p>
-              <div class="site-inline-hint">还没有 API Key？<button type="button" class="link-btn" data-open-site="root">前往 evanone.com 获取 / 创建 Key ↗</button></div>
+              <div class="manual-ep">
+                <div class="manual-ep-head">
+                  <span class="field-label">接口地址（可接其他中转站或 OpenAI 兼容服务商）</span>
+                  <span class="manual-ep-ops">
+                    <button type="button" class="link-btn" id="mDeriveAnthropic">按 OpenAI 地址推导 Anthropic</button>
+                    <button type="button" class="link-btn" id="mResetEvanone">恢复本站默认</button>
+                  </span>
+                </div>
+                <div class="adv-grid manual-ep-grid">
+                  <label>OpenAI 兼容接口地址（Codex / 多数工具）<input id="mBaseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
+                  <label>Anthropic 接口地址（Claude Code / OpenCode）<input id="mBaseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
+                </div>
+              </div>
+              <div class="site-inline-hint">还没有 API Key？<button type="button" class="link-btn" data-open-site="root">前往 evanone.com 获取 / 创建 Key ↗</button>　需要更多供应商地址预设？点上方「第三方站点」</div>
+            </div>
+
+            <div id="thirdPane" hidden>
+              <div class="tp-head-row">
+                <span class="field-label">常见供应商接入模板（参考 CC Switch / Codex++）</span>
+                <span class="tp-count" id="tpPresetCount">0 个模板</span>
+              </div>
+              <div class="tp-cat-bar" id="tpCatBar"></div>
+              <div class="tp-grid" id="tpPresetGrid"></div>
+
+              <div class="tp-form-card">
+                <div class="tp-form-head">
+                  <div>
+                    <div class="tp-form-title" id="tpSelectedTitle">自定义接入参数</div>
+                    <div class="tp-form-sub" id="tpSelectedSub">点击下方任意模板一键填入接口地址、协议与推荐模型；也可以直接手动填写。</div>
+                  </div>
+                  <button type="button" class="mini" id="tpOpenSiteBtn" hidden>获取 Key / 官网 ↗</button>
+                </div>
+                <div class="adv-grid tp-form-grid">
+                  <label>供应商显示名<input id="tpProviderName" type="text" spellcheck="false" placeholder="例如 DeepSeek / 自定义中转站" /></label>
+                  <label>Codex 接口协议（wire_api）
+                    <select id="tpWireApi">
+                      <option value="responses">responses · Responses API（新版 Codex 推荐）</option>
+                      <option value="chat">chat · Chat Completions（仅旧版或纯 Chat 服务）</option>
+                    </select>
+                  </label>
+                  <label class="wide">OpenAI 兼容接口地址<input id="tpBaseOpenai" type="text" spellcheck="false" placeholder="https://example.com/v1" /></label>
+                  <label class="wide">Anthropic 接口地址
+                    <div class="tp-derive-row">
+                      <input id="tpBaseAnthropic" type="text" spellcheck="false" placeholder="https://example.com" />
+                      <button type="button" class="mini" id="tpDeriveAnthropic" title="按 OpenAI 接口地址推导 Anthropic 根地址">推导</button>
+                    </div>
+                  </label>
+                  <label class="wide">模型列表接口地址（可选，留空自动推导 /models）
+                    <input id="tpModelsUrl" type="text" spellcheck="false" placeholder="例如 https://api.example.com/v1/models 或 Gemini /v1beta/models" />
+                  </label>
+                </div>
+                <div class="key-row tp-key-row">
+                  <div class="key-field">
+                    <input id="tpKey" type="password" placeholder="粘贴第三方站点的 API Key（sk-...）" autocomplete="off" spellcheck="false" />
+                    <button id="toggleTpKey" class="mini" type="button">显示</button>
+                  </div>
+                  <label class="checkbox-inline">
+                    <input id="tpRememberKey" type="checkbox" />
+                    <span>记住 Key</span>
+                  </label>
+                  <button type="button" class="btn small" id="tpFetchModelsBtn">拉取模型列表</button>
+                </div>
+                <div class="tp-note-box" id="tpPresetNote">提示：Codex 26.901+ 官方已移除 wire_api = chat 支持；纯 Chat 上游的模板默认标注 chat 时，仅建议在支持 chat 的旧版 Codex CLI 或对应客户端中使用。</div>
+              </div>
             </div>
           </div>
 
           <div class="tips-grid">
             <div class="tip-item">
-              <div class="tip-title">桌面版与 CLI 都适配</div>
-              <div class="tip-text">自动识别 Claude 桌面版、Codex 桌面版 / Codex++ 等形态，无需手动找配置文件。</div>
+              <div class="tip-title">各版本独立配置</div>
+              <div class="tip-text">CLI、桌面版、国际版、国内版拆成 26 张独立卡片，各自配置、安装、更新、卸载与打开路径。</div>
             </div>
             <div class="tip-item">
-              <div class="tip-title">20 个客户端支持</div>
-              <div class="tip-text">Claude、Codex、CC Switch、WorkBuddy、OpenCode 等，在「目标应用」中查看。</div>
+              <div class="tip-title">官方模板与多服务商</div>
+              <div class="tip-text">内置 DeepSeek、Kimi、智谱、OpenAI、Anthropic、Gemini 等 20 套接入模板，也支持任意中转站。</div>
             </div>
             <div class="tip-item">
               <div class="tip-title">随时可一键回滚</div>
@@ -175,9 +239,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
               <input id="targetSearch" type="text" placeholder="搜索应用名…" />
             </div>
+            <select id="targetGroupFilter" class="group-select" title="按厂商分组或开源组筛选"><option value="all">全部厂商分组</option></select>
             <div class="seg-filter" id="targetFilter">
-              <button data-filter="all" type="button">全部 <span id="tfAll">0</span></button>
-              <button data-filter="installed" class="on" type="button">已安装 <span id="tfInstalled">0</span></button>
+              <button data-filter="all" class="on" type="button">全部 <span id="tfAll">0</span></button>
+              <button data-filter="installed" type="button">已安装 <span id="tfInstalled">0</span></button>
               <button data-filter="selected" type="button">已选 <span id="tfSelected">0</span></button>
             </div>
             <div class="toolbar-right">
@@ -204,6 +269,8 @@
                 <label>Codex 模型（可选）<input id="codexModel" type="text" placeholder="留空则自动选择" spellcheck="false" list="modelOptions" /></label>
                 <label class="wide">Anthropic 接口地址（Claude Code / Claude 桌面版 / OpenCode）<input id="baseAnthropic" type="text" spellcheck="false" placeholder="https://api.evanone.com" /></label>
                 <label class="wide">OpenAI 接口地址（Codex）<input id="baseOpenai" type="text" spellcheck="false" placeholder="https://api.evanone.com/v1" /></label>
+                <label>Codex wire_api<select id="codexWireApi"><option value="responses">responses（推荐）</option><option value="chat">chat（旧版兼容）</option></select></label>
+                <label>模型列表地址（可选）<input id="modelsUrl" type="text" spellcheck="false" placeholder="留空自动推导 /models" /></label>
                 <label>Claude 主力模型（可选）<input id="claudeModel" type="text" placeholder="ANTHROPIC_MODEL" spellcheck="false" list="modelOptions" /></label>
                 <label>Claude Opus（可选）<input id="claudeOpus" type="text" placeholder="ANTHROPIC_DEFAULT_OPUS_MODEL" spellcheck="false" list="modelOptions" /></label>
                 <label>Claude Sonnet（可选）<input id="claudeSonnet" type="text" placeholder="ANTHROPIC_DEFAULT_SONNET_MODEL" spellcheck="false" list="modelOptions" /></label>

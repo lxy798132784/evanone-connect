@@ -7,12 +7,14 @@ use std::time::Duration;
 /// 注意：ureq 的 native-tls 特性不会自动生效，必须显式把 TlsConnector 交给 Agent，
 /// 否则所有 https 请求都会报 "no TLS backend is configured"。
 pub(crate) fn agent() -> ureq::Agent {
-    let tls = native_tls::TlsConnector::new().expect("初始化系统 TLS 失败");
-    ureq::AgentBuilder::new()
-        .tls_connector(Arc::new(tls))
-        .timeout_connect(Duration::from_secs(8))
-        .timeout(Duration::from_secs(20))
-        .build()
+    crate::toolmgr::json_http_agent().unwrap_or_else(|_| {
+        let tls = native_tls::TlsConnector::new().expect("初始化系统 TLS 失败");
+        ureq::AgentBuilder::new()
+            .tls_connector(Arc::new(tls))
+            .timeout_connect(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .build()
+    })
 }
 
 fn snippet(s: &str) -> String {
@@ -61,6 +63,8 @@ fn collect_ids(v: &Value, out: &mut Vec<String>) {
             };
             if let Some(id) = id {
                 let id = id.trim();
+                // Gemini /v1beta/models 返回的 name 形如 "models/gemini-2.5-pro"，去掉 models/ 前缀
+                let id = id.strip_prefix("models/").unwrap_or(id);
                 if !id.is_empty() {
                     out.push(id.to_string());
                 }
@@ -69,8 +73,58 @@ fn collect_ids(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// 拉取 Key 可用的模型列表：先试 OpenAI 兼容 `GET {base_openai}/models`，失败再试 Anthropic `GET {base_anthropic}/v1/models`
-pub fn fetch_models(base_openai: &str, base_anthropic: &str, key: &str) -> Result<ModelsResult, String> {
+fn clean_base(s: &str) -> String {
+    let mut t = s.trim().trim_end_matches('/').to_string();
+    for suffix in ["/chat/completions", "/responses", "/messages"] {
+        if t.to_ascii_lowercase().ends_with(suffix) {
+            t.truncate(t.len() - suffix.len());
+            t = t.trim_end_matches('/').to_string();
+            break;
+        }
+    }
+    t
+}
+
+fn openai_model_urls(base_openai: &str) -> Vec<String> {
+    let b = clean_base(base_openai);
+    if b.is_empty() {
+        return Vec::new();
+    }
+    if b.ends_with("/models") {
+        return vec![b];
+    }
+    let mut v = if b.ends_with("/v1") || b.ends_with("/v1beta/openai") || b.ends_with("/compatible-mode/v1") {
+        vec![format!("{b}/models")]
+    } else {
+        vec![format!("{b}/v1/models"), format!("{b}/models")]
+    };
+    v.dedup();
+    v
+}
+
+fn anthropic_model_urls(base_anthropic: &str) -> Vec<String> {
+    let b = clean_base(base_anthropic);
+    if b.is_empty() {
+        return Vec::new();
+    }
+    if b.ends_with("/models") {
+        return vec![b];
+    }
+    let primary = if b.ends_with("/v1") { format!("{b}/models") } else { format!("{b}/v1/models") };
+    let mut v = vec![primary];
+    // 例如 https://api.deepseek.com/anthropic -> 也尝试根域名的 /v1/models 与 /models
+    for tail in ["/anthropic", "/api/anthropic"] {
+        if let Some(root) = b.strip_suffix(tail) {
+            v.push(format!("{root}/v1/models"));
+            v.push(format!("{root}/models"));
+        }
+    }
+    v.dedup();
+    v
+}
+
+/// 拉取 Key 可用的模型列表：支持 OpenAI 兼容（自动补试 /v1/models）、Anthropic Messages 与 Gemini 原生接口。
+pub fn fetch_models(base_openai: &str, base_anthropic: &str, key: &str, models_url: &str, api_format: &str) -> Result<ModelsResult, String> {
     let key = key.trim();
     if key.is_empty() {
         return Err("请先填入 API Key（或登录账号选择 Key）".into());
@@ -78,46 +132,117 @@ pub fn fetch_models(base_openai: &str, base_anthropic: &str, key: &str) -> Resul
     let mut tried: Vec<String> = Vec::new();
     let mut models: Vec<String> = Vec::new();
     let mut source = String::new();
+    let explicit = models_url.trim();
 
-    let openai_url = format!("{}/models", base_openai.trim_end_matches('/'));
-    let auth = format!("Bearer {key}");
-    match get_json(&openai_url, &[("Authorization", auth.as_str())]) {
-        Ok(v) => {
-            let mut got = Vec::new();
-            collect_ids(&v, &mut got);
-            if got.is_empty() {
-                tried.push(format!("{openai_url}：返回里没有模型"));
-            } else {
-                models = got;
-                source = openai_url.clone();
-            }
-        }
-        Err(e) => tried.push(format!("{openai_url}：{e}")),
-    }
-
-    if models.is_empty() {
-        let b = base_anthropic.trim_end_matches('/');
-        let anth_url = if b.ends_with("/v1") {
-            format!("{b}/models")
-        } else {
-            format!("{b}/v1/models")
-        };
-        let auth = format!("Bearer {key}");
-        match get_json(
-            &anth_url,
-            &[("x-api-key", key), ("anthropic-version", "2023-06-01"), ("Authorization", auth.as_str())],
-        ) {
+    let try_gemini = |u: &str, tried: &mut Vec<String>| -> Vec<String> {
+        // 只用 x-goog-api-key 头传密钥，避免密钥出现在 URL 与界面日志里
+        match get_json(u, &[("x-goog-api-key", key)]) {
             Ok(v) => {
                 let mut got = Vec::new();
                 collect_ids(&v, &mut got);
                 if got.is_empty() {
-                    tried.push(format!("{anth_url}：返回里没有模型"));
-                } else {
-                    models = got;
-                    source = anth_url.clone();
+                    tried.push(format!("{u}：返回里没有模型"));
                 }
+                got
             }
-            Err(e) => tried.push(format!("{anth_url}：{e}")),
+            Err(e) => {
+                tried.push(format!("{u}：{e}"));
+                Vec::new()
+            }
+        }
+    };
+    let try_openai = |u: &str, tried: &mut Vec<String>| -> Vec<String> {
+        let auth = format!("Bearer {key}");
+        match get_json(u, &[("Authorization", auth.as_str())]) {
+            Ok(v) => {
+                let mut got = Vec::new();
+                collect_ids(&v, &mut got);
+                if got.is_empty() {
+                    tried.push(format!("{u}：返回里没有模型"));
+                }
+                got
+            }
+            Err(e) => {
+                tried.push(format!("{u}：{e}"));
+                Vec::new()
+            }
+        }
+    };
+    let try_anthropic = |u: &str, tried: &mut Vec<String>| -> Vec<String> {
+        let auth = format!("Bearer {key}");
+        match get_json(u, &[("x-api-key", key), ("anthropic-version", "2023-06-01"), ("Authorization", auth.as_str())]) {
+            Ok(v) => {
+                let mut got = Vec::new();
+                collect_ids(&v, &mut got);
+                if got.is_empty() {
+                    tried.push(format!("{u}：返回里没有模型"));
+                }
+                got
+            }
+            Err(e) => {
+                tried.push(format!("{u}：{e}"));
+                Vec::new()
+            }
+        }
+    };
+
+    if api_format == "gemini" {
+        if !explicit.is_empty() {
+            let got = try_gemini(explicit, &mut tried);
+            if !got.is_empty() { models = got; source = explicit.to_string(); }
+        } else {
+            let b = clean_base(if base_anthropic.contains("generativelanguage") { base_anthropic } else { base_openai })
+                .replace("/v1beta/openai", "")
+                .replace("/v1/openai", "");
+            let b = b.trim_end_matches('/').to_string();
+            let gem_url = if b.ends_with("/v1beta") { format!("{b}/models") } else { format!("{b}/v1beta/models") };
+            if !b.is_empty() {
+                let got = try_gemini(&gem_url, &mut tried);
+                if !got.is_empty() { models = got; source = gem_url; }
+            }
+        }
+    }
+
+    if models.is_empty() && !explicit.is_empty() && api_format != "gemini" {
+        let got = try_openai(explicit, &mut tried);
+        if got.is_empty() {
+            let got2 = try_anthropic(explicit, &mut tried);
+            if !got2.is_empty() { models = got2; source = explicit.to_string(); }
+        } else {
+            models = got;
+            source = explicit.to_string();
+        }
+    }
+
+    if models.is_empty() {
+        for u in openai_model_urls(base_openai) {
+            let got = try_openai(&u, &mut tried);
+            if !got.is_empty() {
+                models = got;
+                source = u;
+                break;
+            }
+        }
+    }
+    if models.is_empty() {
+        for u in anthropic_model_urls(base_anthropic) {
+            let got = try_anthropic(&u, &mut tried);
+            if !got.is_empty() {
+                models = got;
+                source = u;
+                break;
+            }
+        }
+    }
+    // Gemini 模式下 OpenAI 兼容地址兜底也试一下（例如 /v1beta/openai/models）
+    if models.is_empty() && api_format == "gemini" {
+        for u in openai_model_urls(base_openai) {
+            let got = try_openai(&u, &mut tried);
+            if !got.is_empty() {
+                models = got;
+                source = u;
+                break;
+            }
         }
     }
 

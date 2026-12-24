@@ -1,4 +1,6 @@
-"""验证一键安装/更新功能：卡片按钮、Desktop/CLI 区分、自定义目录、后台进度与完成/失败流程、双主题对比度。"""
+"""v0.7 综合验证：26 独立版本分组、四按钮三态矩阵、单版本安装/更新、卸载、打开路径、
+第三方站点 20 模板、手动 Key 自定义地址、双主题对比度与响应式无溢出。
+"""
 import base64
 import json
 import pathlib
@@ -16,60 +18,77 @@ DEV = ROOT / "dev"
 PORT = 9241
 
 
-def shot(p, name):
-    data = p.cmd("Page.captureScreenshot", {"format": "png"})["data"]
+def shot(p, name, full=False):
+    params = {"format": "png"}
+    if full:
+        h = p.ev("Math.min(Math.ceil(document.documentElement.scrollHeight), 4200)")
+        p.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": h, "deviceScaleFactor": 1, "mobile": False})
+        time.sleep(0.2)
+        params["captureBeyondViewport"] = True
+    data = p.cmd("Page.captureScreenshot", params)["data"]
     (DEV / name).write_bytes(base64.b64decode(data))
+    if full:
+        p.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": 820, "deviceScaleFactor": 1, "mobile": False})
 
 
-def navigate(p, url):
+def evj(p, expr):
+    r = p.cmd("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
+    if "exceptionDetails" in r:
+        raise RuntimeError(f"JS exception in {expr[:120]}: {r['exceptionDetails']}")
+    return r.get("result", {}).get("value")
+
+
+def navigate(p, name, theme="dark"):
+    url = f"file:///{(DEV / name).as_posix()}?theme={theme}"
     p.cmd("Page.navigate", {"url": url})
-    time.sleep(1.8)
+    time.sleep(2.2)
     p.ev("document.querySelectorAll('*').forEach(e => { e.style.animation = 'none'; })")
     time.sleep(0.15)
 
 
-def contrast_of(p, selector):
-    return p.ev(f"""(function(){{
-        const el = document.querySelector({json.dumps(selector)});
-        if (!el) return -1;
-        function bgOf(node) {{
-            while (node && node.nodeType === 1) {{
-                const bg = getComputedStyle(node).backgroundColor;
-                const m = bg.match(/rgba?\\(([^)]+)\\)/);
-                if (m) {{
-                    const parts = m[1].split(',').map(Number);
-                    if (parts.length === 3 || parts[3] > 0.9) return bg;
-                }}
-                node = node.parentElement;
-            }}
-            return 'rgb(255,255,255)';
-        }}
-        return ({contrast_js})(getComputedStyle(el).color, bgOf(el));
-    }})()""")
-
-
-contrast_js = """(function(c1, c2){
-    function lum(s){
-        const n = s.slice(s.indexOf('(')+1, s.lastIndexOf(')')).split(',').map(Number).slice(0,3).map(v => { const c = v/255; return c <= 0.04045 ? c/12.92 : Math.pow((c+0.055)/1.055, 2.4); });
-        return 0.2126*n[0] + 0.7152*n[1] + 0.0722*n[2];
+CONTRAST_JS = r"""(function(sels){
+    function parse(c){ const m=c.match(/[\d.]+/g); if(!m) return [0,0,0,1]; return [+m[0],+m[1],+m[2], m.length>3?+m[3]:1]; }
+    function info(s){
+        const e=document.querySelector(s); if(!e || e.offsetParent === null) return null;
+        const cs=getComputedStyle(e);
+        const layers=[]; let n=e;
+        while(n){ const b=getComputedStyle(n).backgroundColor; if(b && b!=='transparent') layers.push(parse(b)); n=n.parentElement; }
+        let bg=[255,255,255];
+        for(let i=layers.length-1;i>=0;i--){ const [r,g,b,a]=layers[i]; bg=[r*a+bg[0]*(1-a), g*a+bg[1]*(1-a), b*a+bg[2]*(1-a)]; }
+        return {fg: cs.color, bg: 'rgb(' + bg.map(Math.round).join(', ') + ')'};
     }
-    const a = lum(c1), b = lum(c2);
-    return Math.round(((Math.max(a,b)+0.05)/(Math.min(a,b)+0.05))*100)/100;
+    const out={}; for(const [k,s] of Object.entries(sels)) out[k]=info(s);
+    return out;
 })"""
+
+
+def check_contrast(p, label, sels, failures):
+    res = evj(p, f"{CONTRAST_JS}({json.dumps(sels, ensure_ascii=False)})") or {}
+    for k, v in res.items():
+        if not v:
+            failures.append(f"contrast[{label}] missing element {k}: {sels.get(k)}")
+            continue
+        c = contrast(v["fg"], v["bg"])
+        print(f"contrast[{label}] {k}: {c}:1")
+        if c < 4.5:
+            failures.append(f"contrast {label} {k} = {c}")
 
 
 def main():
     failures = []
-    url_dark = f"file:///{(DEV / 'preview-home.html').as_posix()}?theme=dark"
-    url_light = f"file:///{(DEV / 'preview-home.html').as_posix()}?theme=light"
-    with tempfile.TemporaryDirectory(prefix="edge-toolmgr-") as prof:
+
+    def ok(cond, msg):
+        if not cond:
+            failures.append(msg)
+            print("FAIL:", msg)
+
+    with tempfile.TemporaryDirectory(prefix="edge-v07-") as prof:
         proc = subprocess.Popen([
             EDGE, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars",
             f"--remote-debugging-port={PORT}", f"--user-data-dir={prof}",
             "--window-size=1180,820", "about:blank",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            pages = []
             for _ in range(50):
                 try:
                     ts = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json", timeout=2))
@@ -84,189 +103,359 @@ def main():
             p.cmd("Runtime.enable")
             p.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": 820, "deviceScaleFactor": 1, "mobile": False})
 
-            navigate(p, url_dark)
-            # 1) 卡片按钮覆盖与点击不影响勾选
-            card_check = json.loads(p.ev("""(function(){
-                document.querySelector('.nav-item[data-nav="targets"]').click();
-                document.querySelector('#targetFilter button[data-filter="all"]').click();
-                const cards = Array.from(document.querySelectorAll('#targets .target'));
-                const withInst = cards.filter(c => c.querySelector('.t-install')).length;
-                const instCards = cards.filter(c => c.dataset.installed === '1');
-                const withUpd = cards.filter(c => c.querySelector('.t-update')).length;
-                selected = new Set(['claude_code']);
-                renderTargets();
-                document.querySelector('#targets .target[data-id="claude_code"] .t-install').click();
-                return JSON.stringify({ total: cards.length, withInst, instCount: instCards.length, withUpd, selKept: selected.has('claude_code') && selected.size === 1, modalOpen: !document.getElementById('overlay').hidden });
-            })()"""))
-            print("card buttons:", card_check)
-            if not (card_check["total"] == 20 and card_check["withInst"] == 20 and card_check["withUpd"] == card_check["instCount"] and card_check["selKept"] and card_check["modalOpen"]):
-                failures.append(f"card buttons check failed: {card_check}")
+            # ============ 1) 分组、筛选、全选与四按钮矩阵 ============
+            navigate(p, "preview-targets.html", "dark")
+            g = evj(p, """(function(){
+                const groups = Array.from(document.querySelectorAll('#targets .t-group')).map(el => ({
+                    key: el.dataset.group, cards: el.querySelectorAll('.target').length,
+                    title: el.querySelector('.t-group-title').textContent
+                }));
+                const vis = () => Array.from(document.querySelectorAll('#targets .target')).filter(e => !e.offsetParent && false || !e.hidden).filter(e => {
+                    let n = e; while(n && n.id !== 'targets'){ if(n.hidden) return false; n = n.parentElement; } return true;
+                }).length;
+                const sel = document.getElementById('targetGroupFilter');
+                sel.value = 'alibaba'; sel.dispatchEvent(new Event('change'));
+                const aliVis = vis(), aliGroupsVisible = Array.from(document.querySelectorAll('#targets .t-group')).filter(e => !e.hidden).length;
+                document.querySelector('.t-group[data-group="alibaba"] .g-sel-none').click();
+                const noneCount = selected.size;
+                document.querySelector('.t-group[data-group="alibaba"] .g-sel-all').click();
+                const aliSelected = ['qoder','qoder_cn','qoder_desktop'].every(id => selected.has(id));
+                sel.value = 'all'; sel.dispatchEvent(new Event('change'));
+                const search = document.getElementById('targetSearch');
+                search.value = 'qoder'; search.dispatchEvent(new Event('input'));
+                const qoderVis = vis();
+                search.value = ''; search.dispatchEvent(new Event('input'));
+                const pairKeys = new Set(targets.map(t => t.app_id + '/' + t.edition_id));
+                return {
+                    count: targets.length, groupCount: groups.length, lastGroup: groups[groups.length-1].key,
+                    sumCards: groups.reduce((s,x) => s + x.cards, 0), optionCount: sel.options.length,
+                    aliVis, aliGroupsVisible, noneCount, aliSelected, qoderVis, pairKeys: pairKeys.size,
+                    qoderBadges: ['qoder','qoder_cn','qoder_desktop'].map(id => (document.querySelector(`#targets .target[data-id="${id}"] .surf`)||{}).textContent || '')
+                };
+            })()""")
+            print("groups:", g)
+            ok(g["count"] == 26 and g["sumCards"] == 26 and g["pairKeys"] == 26, f"26 unique cards: {g}")
+            ok(g["groupCount"] == 12 and g["lastGroup"] == "opensource" and g["optionCount"] == 13, f"group ordering/select: {g}")
+            ok(g["aliVis"] == 3 and g["aliGroupsVisible"] == 1 and g["aliSelected"], f"group filter/select-all: {g}")
+            ok(g["qoderVis"] == 3 and "国际" in g["qoderBadges"][0] and "国内" in g["qoderBadges"][1], f"qoder badges/search: {g}")
 
-            # 2) codex 双版本区分弹窗（安装按钮打开） — 先打开 codex
-            p.ev("""(function(){ closeModal(); openInstallModal('codex', 'install'); })()""")
-            time.sleep(1.2)
-            codex_form = json.loads(p.ev("""(function(){
-                const rows = Array.from(document.querySelectorAll('.im-ed-row'));
-                return JSON.stringify({
-                    modalInstall: document.getElementById('modal').classList.contains('modal-install'),
-                    count: rows.length,
-                    kinds: rows.map(r => r.dataset.eid),
-                    cliSelected: document.querySelector('.im-ed-row.on')?.dataset.eid,
-                    dirVal: document.getElementById('imDirInput')?.value || '',
-                    hasDesktopVer: document.querySelector('.im-ed-row[data-eid="desktop"]')?.textContent.includes('26.1218.5643.0'),
-                    newPill: document.querySelector('.im-ed-row[data-eid="desktop"] .im-new-pill')?.textContent || '',
-                    startLabel: document.getElementById('imStartBtn')?.textContent,
-                    selKept: selected.size === 1 && selected.has('claude_code'),
-                });
-            })()"""))
-            print("codex form:", codex_form)
-            if not (codex_form["modalInstall"] and codex_form["count"] == 2 and codex_form["cliSelected"] == "cli" and "Codex" in codex_form["dirVal"] and codex_form["hasDesktopVer"] and codex_form["newPill"] == "有新版本" and codex_form["selKept"]):
-                failures.append(f"codex form failed: {codex_form}")
+            m = evj(p, """(function(){
+                function st(id){
+                    const c = document.querySelector(`#targets .target[data-id="${id}"]`);
+                    const q = s => { const b = c.querySelector(s); return b ? {h: b.hidden, d: b.disabled} : null; };
+                    return { i: q('.t-install'), u: q('.t-update'), un: q('.t-uninstall'), p: q('.t-open-path'), v: q('.t-view-task'), bar: !!c.querySelector('.t-card-progress') };
+                }
+                const unInst = st('codex_desktop'), inst = st('codex');
+                // 运行中 · 未安装（模拟 codex desktop 安装中）
+                window.__mockPushRunning('codex', 'desktop', 'install');
+                toolTasks = window.__mockTasks.slice(); renderTargets();
+                const runUn = st('codex_desktop'), otherCard = st('codex');
+                window.__mockTasks.length = 0; toolTasks = [];
+                // 运行中 · 已安装（模拟 codex cli 更新中）
+                window.__mockPushRunning('codex', 'cli', 'update');
+                toolTasks = window.__mockTasks.slice(); renderTargets();
+                const runInst = st('codex');
+                window.__mockTasks.length = 0; toolTasks = []; renderTargets();
+                return { unInst, inst, runUn, runInst, otherCard };
+            })()""")
+            print("button matrix:", m)
+            u = m["unInst"]
+            ok(u["i"] and not u["i"]["h"] and not u["i"]["d"] and u["u"]["h"] and u["un"]["h"] is False and u["un"]["d"] and u["p"]["d"] and not u["v"], "uninstalled button matrix wrong")
+            i0 = m["inst"]
+            ok(i0["i"]["h"] and not i0["u"]["h"] and not i0["u"]["d"] and not i0["un"]["d"] and not i0["p"]["d"], "installed button matrix wrong")
+            ru = m["runUn"]
+            ok(not ru["i"]["h"] and ru["i"]["d"] and ru["u"]["h"] and ru["un"]["d"] and ru["p"]["d"] and ru["v"] and ru["bar"], "running+uninstalled matrix wrong")
+            ok(m["otherCard"]["u"] and not m["otherCard"]["u"]["h"] and not m["otherCard"]["u"]["d"], "codex desktop task leaked onto codex cli card")
+            ri = m["runInst"]
+            ok(ri["i"]["h"] and not ri["u"]["h"] and ri["u"]["d"] and ri["un"]["d"] and ri["p"]["d"] and ri["v"] and ri["bar"], "running+installed matrix wrong")
 
-            # 3) 切到桌面版 -> 不支持自定义目录提示 + 按钮变更新
-            desk_form = json.loads(p.ev("""(function(){
-                document.querySelector('.im-ed-row[data-eid="desktop"]').click();
-                return JSON.stringify({
-                    sysDir: !!document.querySelector('.im-sys-dir'),
-                    dirInputGone: !document.getElementById('imDirInput'),
-                    startLabel: document.getElementById('imStartBtn').textContent,
-                    bigWarn: document.querySelector('.im-warn-note') !== null,
-                });
-            })()"""))
-            print("desktop switch:", desk_form)
-            if not (desk_form["sysDir"] and desk_form["dirInputGone"] and desk_form["startLabel"] == "更新到最新版" and desk_form["bigWarn"]):
-                failures.append(f"desktop switch failed: {desk_form}")
-
-            # 4) 切回 CLI，浏览按钮 + 手动输入目录保留
-            dir_res = json.loads(p.ev("""(function(){
-                document.querySelector('.im-ed-row[data-eid="cli"]').click();
-                const inp = document.getElementById('imDirInput');
-                inp.value = 'D:\\\\Tools With Space\\\\Codex测试';
-                inp.dispatchEvent(new Event('input', { bubbles: true }));
-                return JSON.stringify({ stored: installModalState.edDirs['cli'] });
-            })()"""))
+            # 组筛选与卡片状态截图（先恢复干净状态）
+            p.ev("document.getElementById('targetSearch').value=''; document.getElementById('targetSearch').dispatchEvent(new Event('input'));")
             time.sleep(0.2)
-            p.ev("""document.getElementById('imBrowseBtn').click()""")
-            time.sleep(0.6)
-            browsed = p.ev("document.getElementById('imDirInput').value")
-            p.ev("""(function(){
-                const inp = document.getElementById('imDirInput');
-                inp.value = 'D:\\\\Tools With Space\\\\Codex测试';
-                inp.dispatchEvent(new Event('input', { bubbles: true }));
-                document.querySelector('.im-ed-row[data-eid="desktop"]').click();
-                document.querySelector('.im-ed-row[data-eid="cli"]').click();
-            })()""")
-            kept_dir = p.ev("document.getElementById('imDirInput').value")
-            print("dir check:", dir_res, "browsed:", browsed, "kept:", kept_dir)
-            if kept_dir != dir_res["stored"] or browsed != "D:\\CustomTools\\PickedApp":
-                failures.append(f"dir check failed: {dir_res}, browsed={browsed}, kept={kept_dir}")
+            shot(p, "shot-toolmgr-v07-targets-dark.png")
 
-            # 深浅主题截图与对比度（安装表单）
+            # 打开本地路径 + 不改动勾选
+            op = evj(p, """(async function(){
+                const before = selected.has('codex');
+                document.querySelector('#targets .target[data-id="codex"] .t-open-path').click();
+                await new Promise(r => setTimeout(r, 250));
+                return { before, after: selected.has('codex'), opened: (window.__openedPaths || []).slice(-1)[0] || null };
+            })()""")
+            ok(op["opened"] and op["opened"]["targetId"] == "codex" and op["before"] == op["after"], f"open local path failed: {op}")
+
+            # ============ 2) 单版本安装/更新弹窗（CLI 与 MSIX Desktop 分开） ============
+            inst_msix = evj(p, """(async function(){
+                await openInstallModal('codex_desktop', 'install');
+                return {
+                    rows: document.querySelectorAll('.im-ed-row').length,
+                    eid: (document.querySelector('.im-ed-row')||{}).dataset && document.querySelector('.im-ed-row').dataset.eid,
+                    dirInput: !!document.getElementById('imDirInput'), sysDir: !!document.querySelector('.im-sys-dir'),
+                    btn: (document.getElementById('imStartBtn')||{}).textContent || '',
+                    title: document.getElementById('modalTitle').textContent
+                };
+            })()""")
+            print("codex_desktop modal:", inst_msix)
+            ok(inst_msix["rows"] == 1 and inst_msix["eid"] == "desktop" and not inst_msix["dirInput"] and inst_msix["sysDir"] and "安装最新版" in inst_msix["btn"], f"codex_desktop single modal: {inst_msix}")
             shot(p, "shot-toolmgr-install-dark.png")
-            c_dark_1 = contrast_of(p, "#imStartBtn")
-            c_dark_2 = contrast_of(p, ".im-ed-label")
-            p.ev("""document.documentElement.setAttribute('data-theme', 'light')""")
-            time.sleep(0.3)
-            shot(p, "shot-toolmgr-install-light.png")
-            c_light_1 = contrast_of(p, "#imStartBtn")
-            c_light_2 = contrast_of(p, ".im-ed-label")
-            print("contrast install form:", {"darkBtn": c_dark_1, "darkText": c_dark_2, "lightBtn": c_light_1, "lightText": c_light_2})
-            if c_dark_2 < 4.5 or c_light_2 < 4.5 or c_light_1 < 3.5:
-                failures.append("install form contrast too low")
-            p.ev("""document.documentElement.setAttribute('data-theme', 'dark')""")
-
-            # 5) 启动安装 -> 进度 -> 关闭窗口后台继续 -> 卡片状态与自动勾选
-            p.ev("document.getElementById('imStartBtn').click()")
-            time.sleep(1.0)
-            prog1 = json.loads(p.ev("""(function(){
-                return JSON.stringify({ hasProg: !!document.getElementById('imProgress'), barW: document.getElementById('imBarFill')?.style.width, logs: document.getElementById('imLogs')?.textContent.length || 0, taskId: installModalState.taskId });
-            })()"""))
-            print("progress start:", prog1)
-            if not (prog1["hasProg"] and prog1["taskId"] and prog1["logs"] > 10):
-                failures.append(f"progress start failed: {prog1}")
-            shot(p, "shot-toolmgr-progress-dark.png")
-
-            # 关闭窗口让后台继续
-            p.ev("""(document.getElementById('imBgBtn') || document.getElementById('modalClose')).click()""")
-            time.sleep(0.3)
-            closed_bg = json.loads(p.ev("""(function(){
-                return JSON.stringify({ hidden: document.getElementById('overlay').hidden, modalState: installModalState });
-            })()"""))
-            if not (closed_bg["hidden"] and closed_bg["modalState"] is None):
-                failures.append(f"close to background failed: {closed_bg}")
-
-            # 等后台任务完成（全局 2.5s 轮询负责卡片刷新）
-            done_ok = False
-            for _ in range(16):
-                time.sleep(0.8)
-                st = json.loads(p.ev("""(function(){
-                    const t = toolTasks.find(x => x.app_id === 'codex');
-                    const card = document.querySelector('#targets .target[data-id="codex"]');
-                    return JSON.stringify({ status: t && t.status, selCodex: selected.has('codex'), cardUpd: !!(card && card.querySelector('.t-update')), hasRunningBtn: !!(card && card.querySelector('.t-running')) });
-                })()"""))
-                if st["status"] == "done" and st["cardUpd"] and not st["hasRunningBtn"]:
-                    done_ok = st["selCodex"]
-                    break
-            print("background install finished:", st, "done_ok:", done_ok)
-            if not done_ok:
-                failures.append(f"background task did not complete or auto-select: {st}")
-
-            # 6) Qoder 3 个版本选项 + 失败分支与返回修改
-            p.ev("openInstallModal('qoder', 'install')")
-            time.sleep(1.0)
-            q_count = p.ev("document.querySelectorAll('.im-ed-row').length")
-            p.ev("""(function(){
-                window.__mockFailNext = true;
-                document.querySelector('.im-ed-row[data-eid="cli_cn"]').click();
-                document.getElementById('imDirInput').value = 'D:\\\\QoderCN';
-                document.getElementById('imDirInput').dispatchEvent(new Event('input', { bubbles: true }));
-                document.getElementById('imStartBtn').click();
-            })()""")
-            time.sleep(6.5)
-            err_state = json.loads(p.ev("""(function(){
-                return JSON.stringify({ hasErr: !!document.querySelector('#imSummaryBox .im-err-box'), errText: document.querySelector('#imSummaryBox .im-err-box')?.textContent || '', hasRetry: !!document.getElementById('imRetryBtn') });
-            })()"""))
-            print("error flow:", "q_count=", q_count, err_state)
-            if q_count != 3 or not (err_state["hasErr"] and "超时" in err_state["errText"] and err_state["hasRetry"]):
-                failures.append(f"error flow failed: count={q_count} {err_state}")
-            shot(p, "shot-toolmgr-error-dark.png")
-            p.ev("document.getElementById('imBackFormBtn').click()")
-            time.sleep(1.2)
-            back_ok = json.loads(p.ev("""JSON.stringify({ formBack: !document.getElementById('imProgress') && !!document.getElementById('imDirInput'), dirKept: document.getElementById('imDirInput')?.value || '' })"""))
-            print("back to form:", back_ok)
-            if not (back_ok["formBack"] and "QoderCN" in back_ok["dirKept"]):
-                failures.append(f"back to form failed: {back_ok}")
-
-            # 卡片按钮对比度（深浅主题）
             p.ev("closeModal()")
             time.sleep(0.2)
-            c_card_d = contrast_of(p, "#targets .target .t-act.t-update")
-            p.ev("document.documentElement.setAttribute('data-theme', 'light')")
-            time.sleep(0.2)
-            c_card_l = contrast_of(p, "#targets .target .t-act.t-update")
-            print("card update btn contrast:", {"dark": c_card_d, "light": c_card_l})
-            if c_card_d < 4.0 or c_card_l < 4.0:
-                failures.append(f"card update button contrast low: dark={c_card_d} light={c_card_l}")
 
-            # 7) 横向溢出检查（桌面与窄屏宽度）
-            p.ev("openInstallModal('qoder', 'install')")
-            time.sleep(1.0)
-            for w in (1180, 980):
-                p.cmd("Emulation.setDeviceMetricsOverride", {"width": w, "height": 820, "deviceScaleFactor": 1, "mobile": False})
-                time.sleep(0.2)
-                ov = json.loads(p.ev("JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, modalRect: document.getElementById('modal').getBoundingClientRect().right })"))
-                print(f"overflow check @{w}:", ov)
-                if ov["sw"] > ov["iw"] + 1 or ov["modalRect"] > ov["iw"] + 1:
-                    failures.append(f"horizontal overflow at {w}: {ov}")
+            # Qoder 三版本各自单版本弹窗与路径隔离
+            q_res = evj(p, """(async function(){
+                const out = {};
+                for (const [id, eid] of [['qoder','cli'],['qoder_cn','cli_cn'],['qoder_desktop','desktop']]) {
+                    await openInstallModal(id);
+                    out[id] = { rows: document.querySelectorAll('.im-ed-row').length, eid: (document.querySelector('.im-ed-row')||{dataset:{}}).dataset.eid };
+                    closeModal();
+                    await new Promise(r => setTimeout(r, 80));
+                }
+                const paths = targets.filter(t => t.app_id === 'qoder').map(t => t.id + ':' + t.path_hint);
+                return { out, paths };
+            })()""")
+            print("qoder separate modals:", q_res)
+            ok(all(v["rows"] == 1 and v["eid"] == exp for (k, v), exp in zip(q_res["out"].items(), ["cli", "cli_cn", "desktop"])), f"qoder modals: {q_res}")
+            ok(any(".qoder-cn/settings.json" in x for x in q_res["paths"]), f"qoder cn path: {q_res}")
+
+            # Codex CLI 更新：自定义目录、浏览、镜像开关、进度、不串扰桌面版
+            cli_start = evj(p, """(async function(){
+                await openInstallModal('codex', 'update');
+                document.getElementById('imMirror').click();
+                document.getElementById('imBrowseBtn').click();
+                await new Promise(r => setTimeout(r, 200));
+                const dirAfterBrowse = document.getElementById('imDirInput').value;
+                const input = document.getElementById('imDirInput');
+                input.value = 'D:\\\\My AI\\\\Codex CLI';
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                return {
+                    rows: document.querySelectorAll('.im-ed-row').length,
+                    mirror: installModalState.mirror, dirAfterBrowse, btn: document.getElementById('imStartBtn').textContent
+                };
+            })()""")
+            print("codex cli update form:", cli_start)
+            ok(cli_start["rows"] == 1 and cli_start["mirror"] and cli_start["dirAfterBrowse"] and "更新" in cli_start["btn"], f"codex cli form: {cli_start}")
+            p.ev("document.documentElement.setAttribute('data-theme','light'); document.documentElement.setAttribute('data-theme','light')")
+            time.sleep(0.2)
+            shot(p, "shot-toolmgr-install-light.png")
+            p.ev("document.documentElement.setAttribute('data-theme','dark')")
+            evj(p, "(function(){ document.getElementById('imStartBtn').click(); return true; })()")
+            time.sleep(0.6)
+            during = evj(p, """(function(){
+                const desk = document.querySelector('#targets .target[data-id="codex_desktop"]');
+                return {
+                    prog: !!document.getElementById('imProgress'),
+                    deskView: desk && !!desk.querySelector('.t-view-task'),
+                    deskInstallEnabled: desk && !desk.querySelector('.t-install').hidden && !desk.querySelector('.t-install').disabled
+                };
+            })()""")
+            ok(during["prog"] and not during["deskView"] and during["deskInstallEnabled"], f"task leaked to codex_desktop during run: {during}")
+            time.sleep(6.0)
+            done = evj(p, """(function(){
+                const card = document.querySelector('#targets .target[data-id="codex"]');
+                return {
+                    status: (document.getElementById('imProgStatus')||{}).textContent || '',
+                    importBtn: !!document.getElementById('imImportNowBtn'),
+                    selected: selected.has('codex'), deskInst: targets.find(t=>t.id==='codex_desktop').installed,
+                    cardViewTask: !!card.querySelector('.t-view-task'), cardUpdateDisabled: card.querySelector('.t-update').disabled
+                };
+            })()""")
+            print("install done:", done)
+            ok("安装成功" in done["status"] and done["importBtn"] and done["selected"] and not done["deskInst"] and not done["cardViewTask"] and not done["cardUpdateDisabled"], f"install done state: {done}")
+            p.ev("closeModal()")
+
+            # ============ 3) 卸载确认、执行、失败重试 ============
+            evj(p, """(function(){
+                if (!selected.has('qoder')) selected.add('qoder');
+                renderTargets();
+                document.querySelector('#targets .target[data-id="qoder"] .t-uninstall').click();
+                return true;
+            })()""")
+            time.sleep(0.3)
+            un_box = evj(p, """(function(){
+                return {
+                    open: !document.getElementById('overlay').hidden,
+                    title: document.getElementById('modalTitle').textContent,
+                    bodyHasKeep: document.getElementById('modalBody').textContent.includes('不会删除配置文件'),
+                    selKept: selected.has('qoder')
+                };
+            })()""")
+            ok(un_box["open"] and un_box["bodyHasKeep"] and un_box["selKept"], f"uninstall confirm modal: {un_box}")
+            shot(p, "shot-toolmgr-v07-uninstall-confirm.png")
+            p.ev("document.querySelector('#modalFoot .btn.danger').click()")
+            time.sleep(6.0)
+            un_done = evj(p, """(function(){
+                const c = document.querySelector('#targets .target[data-id="qoder"]');
+                return {
+                    status: (document.getElementById('imProgStatus')||{}).textContent || '',
+                    doneBtn: !!document.getElementById('imDoneBtn'), importBtn: !!document.getElementById('imImportNowBtn'),
+                    cardInst: targets.find(t => t.id === 'qoder').installed, selHas: selected.has('qoder'),
+                    installEnabled: !c.querySelector('.t-install').hidden && !c.querySelector('.t-install').disabled
+                };
+            })()""")
+            print("uninstall done:", un_done)
+            ok("卸载完成" in un_done["status"] and un_done["doneBtn"] and not un_done["importBtn"] and un_done["cardInst"] is False and not un_done["selHas"] and un_done["installEnabled"], f"uninstall completion: {un_done}")
+            p.ev("closeModal()")
+
+            # 卸载失败 -> 重试成功
+            evj(p, """(function(){
+                window.__mockFailNext = true;
+                openUninstallModal('gemini_cli');
+                document.querySelector('#modalFoot .btn.danger').click();
+                return true;
+            })()""")
+            time.sleep(6.0)
+            un_err = evj(p, "({ retry: !!document.getElementById('imRetryUnBtn'), stillInst: targets.find(t=>t.id==='gemini_cli').installed })")
+            ok(un_err["retry"] and un_err["stillInst"], f"uninstall error retry button missing: {un_err}")
+            p.ev("document.getElementById('imRetryUnBtn').click()")
+            time.sleep(6.0)
+            un_ret = evj(p, "({ done: (document.getElementById('imProgStatus')||{}).textContent || '', inst: targets.find(t=>t.id==='gemini_cli').installed })")
+            ok("卸载完成" in un_ret["done"] and not un_ret["inst"], f"uninstall retry failed: {un_ret}")
+            p.ev("closeModal()")
+
+            # ============ 4) 第三方站点模板与手动 Key 自定义地址 ============
+            navigate(p, "preview-thirdparty.html", "dark")
+            tp = evj(p, """(async function(){
+                const visCards = () => Array.from(document.querySelectorAll('#tpPresetGrid .tp-card')).filter(c => !c.hidden).length;
+                const cats = document.querySelectorAll('.tp-cat-btn');
+                document.querySelector('.tp-cat-btn[data-tpcat="cn_official"]').click();
+                const cnVis = visCards();
+                document.querySelector('.tp-cat-btn[data-tpcat="all"]').click();
+                const allVis = visCards();
+                document.querySelector('.tp-card[data-pid="deepseek"]').click();
+                await new Promise(r => setTimeout(r, 100));
+                const afterDeep = {
+                    mode: mode, thirdShown: !document.getElementById('thirdPane').hidden,
+                    manualHidden: document.getElementById('manualPane').hidden, acctHidden: document.getElementById('accountPane').hidden,
+                    cards: allVis, cats: cats.length, cnVis,
+                    tpOpenai: document.getElementById('tpBaseOpenai').value, advOpenai: document.getElementById('baseOpenai').value,
+                    mOpenai: document.getElementById('mBaseOpenai').value,
+                    preset: settings.thirdparty_preset, selTitle: document.getElementById('tpSelectedTitle').textContent
+                };
+                const kEl = document.getElementById('tpKey');
+                kEl.value = 'sk-deepseek-test-key-123456'; kEl.dispatchEvent(new Event('input', {bubbles: true}));
+                document.getElementById('toggleTpKey').click();
+                const typeShown = kEl.type;
+                document.getElementById('toggleTpKey').click();
+                const typeHidden = kEl.type;
+                document.getElementById('tpFetchModelsBtn').click();
+                await new Promise(r => setTimeout(r, 800));
+                const fetchLast = (window.__fetchCalls || []).slice(-1)[0] || null;
+                const modelsAfterFetch = settings.models.slice();
+                // Groq wire_api=chat 与下拉同步
+                document.querySelector('.tp-card[data-pid="groq"]').click();
+                const groqWire = [document.getElementById('tpWireApi').value, document.getElementById('codexWireApi').value, settings.codex_wire_api];
+                document.getElementById('tpWireApi').value = 'responses'; document.getElementById('tpWireApi').dispatchEvent(new Event('change'));
+                const wireSynced = document.getElementById('codexWireApi').value;
+                // Gemini 原生模型拉取配置
+                document.querySelector('.tp-card[data-pid="google-gemini"]').click();
+                const gem = { fmt: settings.api_format, murl: settings.models_url, tpMurl: document.getElementById('tpModelsUrl').value };
+                document.getElementById('tpOpenSiteBtn').click();
+                const lastUrl = (window.__openedUrls || []).slice(-1)[0];
+                // 记住 Key 双勾选同步
+                document.getElementById('tpRememberKey').checked = true; document.getElementById('tpRememberKey').dispatchEvent(new Event('change'));
+                const remSync = document.getElementById('rememberKey').checked && collectSettings().thirdparty_key.length > 0;
+                return Object.assign(afterDeep, { typeShown, typeHidden, effKey: effectiveKey(), fetchLast, modelsAfterFetch, groqWire, wireSynced, gem, lastUrl, remSync });
+            })()""")
+            print("thirdparty:", tp)
+            ok(tp["mode"] == "thirdparty" and tp["thirdShown"] and tp["manualHidden"] and tp["acctHidden"], "thirdparty pane visibility wrong")
+            ok(tp["cards"] == 20 and tp["cats"] == 5 and tp["cnVis"] == 9, f"preset library counts: {tp}")
+            ok(tp["tpOpenai"] == "https://api.deepseek.com/v1" and tp["advOpenai"] == tp["tpOpenai"] and tp["mOpenai"] == tp["tpOpenai"] and tp["preset"] == "deepseek", f"preset fill: {tp}")
+            ok(tp["typeShown"] == "text" and tp["typeHidden"] == "password" and tp["effKey"] == "sk-deepseek-test-key-123456", "tp key effective/show-hide wrong")
+            ok(tp["fetchLast"] and tp["fetchLast"]["key"] == "sk-deepseek-test-key-123456" and "deepseek" in (tp["modelsAfterFetch"][0] or ""), f"tp model fetch: {tp.get('fetchLast')}")
+            ok(tp["groqWire"] == ["chat", "chat", "chat"] and tp["wireSynced"] == "responses", f"wire_api sync: {tp['groqWire']}")
+            ok(tp["gem"]["fmt"] == "gemini" and "/v1beta/models" in tp["gem"]["murl"] and tp["gem"]["tpMurl"] == tp["gem"]["murl"], f"gemini api_format: {tp['gem']}")
+            ok(tp["lastUrl"] == "https://aistudio.google.com/apikey" and tp["remSync"], f"open site / remember key: {tp['lastUrl']}")
+
+            # 截图（DeepSeek 选中态）双主题
+            p.ev("applyProviderPreset('deepseek', true); setMode('thirdparty', true);")
+            time.sleep(0.3)
+            shot(p, "shot-thirdparty-dark.png", full=True)
+            check_contrast(p, "thirdparty dark", {
+                "catOn": ".tp-cat-btn.on", "cardName": ".tp-card.on .tp-card-name", "cardMeta": ".tp-card.on .tp-card-meta",
+                "selTitle": "#tpSelectedTitle", "selSub": "#tpSelectedSub", "note": "#tpPresetNote",
+                "modeOn": "#modeSwitch button.on", "lbl": ".tp-form-card label"
+            }, failures)
+            p.ev("document.documentElement.setAttribute('data-theme','light')")
+            time.sleep(0.3)
+            shot(p, "shot-thirdparty-light.png", full=True)
+            check_contrast(p, "thirdparty light", {
+                "catOn": ".tp-cat-btn.on", "cardName": ".tp-card.on .tp-card-name", "cardMeta": ".tp-card.on .tp-card-meta",
+                "selTitle": "#tpSelectedTitle", "selSub": "#tpSelectedSub", "note": "#tpPresetNote",
+                "modeOn": "#modeSwitch button.on", "lbl": ".tp-form-card label"
+            }, failures)
+            p.ev("document.documentElement.setAttribute('data-theme','dark')")
+
+            # 手动粘贴 Key：自定义中转站地址、推导 Anthropic、恢复默认、预览变量
+            man = evj(p, """(async function(){
+                document.querySelector('#modeSwitch button[data-mode="manual"]').click();
+                const mIn = document.getElementById('mBaseOpenai');
+                mIn.value = 'https://relay.example.com/v1'; mIn.dispatchEvent(new Event('input', {bubbles: true}));
+                const synced = document.getElementById('baseOpenai').value;
+                document.getElementById('mDeriveAnthropic').click();
+                const anth = document.getElementById('mBaseAnthropic').value;
+                const kEl = document.getElementById('key');
+                kEl.value = 'sk-relay-test-key-123456'; kEl.dispatchEvent(new Event('input', {bubbles: true}));
+                selected = new Set(['claude_code', 'codex']);
+                document.getElementById('previewBtn').click();
+                await new Promise(r => setTimeout(r, 700));
+                const txt = document.getElementById('modalBody').textContent;
+                const settingsAnth = settings.base_anthropic;
+                closeModal();
+                document.getElementById('mResetEvanone').click();
+                return {
+                    manualShown: !document.getElementById('manualPane').hidden,
+                    synced, anth, settingsAnth, previewHasRelay: txt.includes('relay.example.com'),
+                    previewCards: txt.includes('Claude') && txt.includes('Codex'),
+                    resetBack: document.getElementById('mBaseOpenai').value
+                };
+            })()""")
+            print("manual key custom relay:", man)
+            ok(man["manualShown"] and man["synced"] == "https://relay.example.com/v1" and man["anth"].startswith("https://relay.example.com") and man["settingsAnth"] == man["anth"], f"manual custom base url: {man}")
+            ok(man["previewHasRelay"] and man["previewCards"], f"preview with custom relay url: {man}")
+            ok(man["resetBack"] == "https://api.evanone.com/v1", f"reset evanone default: {man}")
+
+            # ============ 5) 响应式无溢出（1180 / 980 / 640） ============
+            overflow = []
+            for width in (1180, 980, 640):
+                p.cmd("Emulation.setDeviceMetricsOverride", {"width": width, "height": 880, "deviceScaleFactor": 1, "mobile": False})
+                navigate(p, "preview-home.html", "dark")
+                for view, mode_name in (("targets", None), ("connect", "thirdparty"), ("connect", "manual")):
+                    res = evj(p, f"""(function(){{
+                        switchView('{view}');
+                        {f"setMode('{mode_name}', true);" if mode_name else ""}
+                        {f"applyProviderPreset('deepseek', true);" if mode_name == 'thirdparty' else ""}
+                        const ms = document.getElementById('mainScroll');
+                        return {{ sw: document.documentElement.scrollWidth, iw: window.innerWidth, msS: ms.scrollWidth, msC: ms.clientWidth }};
+                    }})()""")
+                    time.sleep(0.1)
+                    res = evj(p, "({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, msS: document.getElementById('mainScroll').scrollWidth, msC: document.getElementById('mainScroll').clientWidth })")
+                    good = res["sw"] <= res["iw"] and res["msS"] <= res["msC"] + 1
+                    print(f"overflow[{width} {view} {mode_name}] ok={good} {res}")
+                    if not good:
+                        overflow.append((width, view, mode_name, res))
+                # 窄屏弹窗不超出视口
+                mfit = evj(p, """(async function(){
+                    switchView('targets');
+                    await openInstallModal('codex', 'update');
+                    const r1 = document.querySelector('.modal').getBoundingClientRect();
+                    closeModal();
+                    return { left: r1.left, right: r1.right, iw: window.innerWidth };
+                })()""")
+                if mfit["left"] < -1 or mfit["right"] > mfit["iw"] + 1:
+                    overflow.append(("modal", width, mfit))
+            ok(not overflow, f"responsive overflow failures: {overflow}")
 
             p.close()
         finally:
             proc.terminate()
-
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                proc.kill()
+    print("=== RESULT ===")
     if failures:
         print("FAILURES:", failures)
         sys.exit(1)
-    print("ALL TOOLMGR UI CHECKS PASSED")
+    print("ALL v0.7 TOOLMGR / THIRDPARTY / BUTTON MATRIX CHECKS PASSED")
 
 
 if __name__ == "__main__":

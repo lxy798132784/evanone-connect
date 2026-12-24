@@ -36,6 +36,16 @@ pub struct Settings {
     pub saved_key: String,
     /// 按目标 id 保存的自定义写入规则（启用后替代内置适配器的文件写入）
     pub target_overrides: std::collections::BTreeMap<String, TargetOverride>,
+    /// Codex wire_api：responses（默认）| chat（Chat Completions 兼容端点）
+    pub codex_wire_api: String,
+    /// 显式模型列表接口地址（可选；留空则按 base_openai / base_anthropic 自动推导候选）
+    pub models_url: String,
+    /// 模型列表接口协议：openai（默认，自动尝试 OpenAI 与 Anthropic）| gemini（Gemini 原生 /v1beta/models）
+    pub api_format: String,
+    /// 第三方站点当前选用的预设模板 id（自定义为 custom）
+    pub thirdparty_preset: String,
+    /// 第三方站点记住的 Key（仅 remember_key 开启时落盘）
+    pub thirdparty_key: String,
 }
 
 /// 单个目标应用的自定义写入配置
@@ -119,6 +129,11 @@ impl Default for Settings {
             remember_key: false,
             saved_key: String::new(),
             target_overrides: std::collections::BTreeMap::new(),
+            codex_wire_api: "responses".into(),
+            models_url: String::new(),
+            api_format: "openai".into(),
+            thirdparty_preset: String::new(),
+            thirdparty_key: String::new(),
         }
     }
 }
@@ -160,6 +175,50 @@ pub struct TargetInfo {
     pub supported: bool,
     pub notes: Vec<String>,
     pub surfaces: Vec<SurfaceInfo>,
+    /// 所属分组 id（厂商 id 或 opensource）
+    pub group: String,
+    /// 分组显示名（如 Anthropic / 开源组）
+    pub group_name: String,
+    pub group_order: u32,
+    /// 形态：cli | desktop
+    pub kind: String,
+    /// 版本徽标：CLI / 桌面版 / CLI · 国际版 / CLI · 国内版 等
+    pub badge: String,
+    /// toolmgr 安装模块的 app_id 与 edition_id（精确对应这一个版本）
+    pub app_id: String,
+    pub edition_id: String,
+    /// assets/logos 下的图标文件名
+    pub logo: String,
+    /// 探测到的本机安装目录（用于打开本地路径与展示，可能为空）
+    pub install_dir: String,
+}
+
+/// 第三方 / 官方供应商接入模板（参考 cc-switch 与 Codex++ presets）
+#[derive(Clone, Debug, Serialize)]
+pub struct ProviderPreset {
+    pub id: String,
+    pub name: String,
+    pub category: String,       // official | cn_official | aggregator | custom
+    pub category_label: String, // 官方供应商 / 国内厂商 / 聚合与中转 / 自定义
+    pub protocol: String,       // responses | chatCompletions | anthropic | gemini
+    pub protocol_label: String,
+    pub wire_api: String,       // responses | chat
+    pub base_openai: String,
+    pub base_anthropic: String,
+    pub models_url: String,
+    pub api_format: String,     // openai | gemini
+    pub model_list: Vec<String>,
+    pub claude_model: String,
+    pub claude_sonnet: String,
+    pub claude_haiku: String,
+    pub claude_opus: String,
+    pub codex_model: String,
+    pub gemini_model: String,
+    pub website_url: String,
+    pub api_key_url: String,
+    pub key_placeholder: String,
+    pub region_tag: String,     // 国内 | 海外 | ""
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Serialize)]

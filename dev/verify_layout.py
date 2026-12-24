@@ -88,7 +88,9 @@ def main():
             t_res = json.loads(p.ev("""(function(){
                 const vis = () => Array.from(document.querySelectorAll('#targets .target')).filter(e => !e.hidden).length;
                 document.querySelector('.nav-item[data-nav="targets"]').click();
-                const initialFilter = targetFilter, installedVis = vis();
+                const initialFilter = targetFilter, initialVis = vis();
+                document.querySelector('#targetFilter button[data-filter="installed"]').click();
+                const installedOnlyVis = vis();
                 document.querySelector('#targetFilter button[data-filter="all"]').click();
                 const allVis = vis();
                 document.getElementById('targetSearch').value = 'claude';
@@ -110,13 +112,15 @@ def main():
                 const visibleModels = Array.from(document.querySelectorAll('.m-chip')).filter(e => !e.hidden).map(e => e.dataset.id);
                 document.getElementById('enableAllModels').click();
                 const afterEnable = enabledModels().length;
-                return JSON.stringify({ initialFilter, installedVis, allVis, claudeVis, cleared, reselected, afterDisable, afterOneClick, visibleModels, afterEnable });
+                const expectedInstalled = targets.filter(x => x.installed).length;
+                return JSON.stringify({ initialFilter, initialVis, installedOnlyVis, expectedInstalled, allVis, claudeVis, cleared, reselected, afterDisable, afterOneClick, visibleModels, afterEnable });
             })()"""))
             expected_all = p.ev("targets.filter(x => x.supported).length")
             expected_claude = p.ev('targets.filter(x => x.supported && (x.name + " " + x.id).toLowerCase().includes("claude")).length')
             t_ok = (
-                t_res["initialFilter"] == "installed"
-                and t_res["installedVis"] == t_res["reselected"]
+                t_res["initialFilter"] == "all"
+                and t_res["initialVis"] == expected_all
+                and t_res["installedOnlyVis"] == t_res["expectedInstalled"]
                 and t_res["allVis"] == expected_all
                 and t_res["claudeVis"] == expected_claude and t_res["claudeVis"] < expected_all
                 and t_res["cleared"] == 0
