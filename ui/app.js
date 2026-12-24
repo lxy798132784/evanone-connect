@@ -302,11 +302,12 @@ function renderTargets() {
 
   const planned = targets.filter((x) => !x.supported);
   const p = $("#planned");
-  p.innerHTML =
-    "<span>即将支持：</span>" +
-    planned
-      .map((t) => `<span class="chip ${t.installed ? "inst" : ""}">${esc(t.name)}${t.installed ? " · 已安装" : ""}</span>`)
-      .join("");
+  p.innerHTML = planned.length
+    ? "<span>即将支持：</span>" +
+      planned
+        .map((t) => `<span class="chip ${t.installed ? "inst" : ""}">${esc(t.name)}${t.installed ? " · 已安装" : ""}</span>`)
+        .join("")
+    : "";
 
   const installed = targets.filter((x) => x.supported && x.installed).length;
   $("#detectInfo").textContent = installed

@@ -24,7 +24,7 @@
 
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
-本机已支持 **11 个**：
+本机已支持 **20 个**：
 
 | 应用 | 形态 | 写入位置 | 写入内容 |
 |---|---|---|---|
@@ -39,10 +39,17 @@
 | OpenClaw | CLI | `~/.openclaw/openclaw.json`（JSON5） | `models.providers.evanone`（`baseUrl` / `apiKey` / `api = "openai-completions"` / `models`）+ `agents.defaults.model.primary = "evanone/<首个启用模型>"`；写回标准 JSON（注释丢失会提示并备份） |
 | Hermes | CLI | `%LOCALAPPDATA%\hermes\config.yaml` | `model.provider = "evanone"`、`model.default`、`model.base_url`；`custom_providers` 新增/更新 `Evanone`（`base_url` / `api_key` / `model` / `models`）；保留其它 YAML 配置（注释丢失会提示并备份） |
 | pi | CLI | `~/.pi/agent/models.json` | `providers.evanone`（`name` / `baseUrl` / `api = "openai-completions"` / `apiKey` / `models`）；只替换自己的 provider，`settings.json` 由 pi 自己管理 |
+| Kimi Code | CLI | `~/.kimi-code/config.toml`（`KIMI_CODE_HOME`） | `[providers.evanone]`（`type = "openai"` / `base_url` / `api_key`）+ `[models."evanone/*"]` + `default_model`；`toml_edit` 就地改，保留其他表与注释 |
+| ZCode | CLI / 桌面版 | `~/.zcode/v2/provider_config.json` | `providerConfigRules.providerRules` 中 `providerId = "evanone"` 的个人供应商规则（`access.apiKey`、`api.baseUrl`、`personalModelIds` / `modelOrder`）；不写 `providerOrder` 与 `defaultModelSelection` |
+| Qoder | CLI（国际版 / 国内版） | `~/.qoder/settings.json` 与 `~/.qoder-cn/settings.json`（自动识别已装版本，可同时写） | `providers.evanone`（`openai-compatible` / `protocol = "openai"` / `authType = "bearer"` / `baseUrl` / `apiKey` / `models`）；不改用户已选的默认模型 |
+| Grok Build | CLI | `~/.grok/config.toml` | `[models].default` + 每个启用模型一条 `[model."evanone/<模型>"]`（`model` / `base_url` / `name` / `api_key` / `api_backend = "responses"` / `context_window`） |
+| DeepSeek Harness | CLI / 桌面版 | `~/.dsh/.credentials.yaml` + `profiles/*/cordis.patch.yml` | Key 存 `refs.EVANONE_CONNECT_API_KEY`，各 profile 的 `llm-pi-ai` 补丁新增 `providers.evanone`（只按变量名引用 Key）；遇到 YAML 锚点/标签会拒绝写入 |
+| Antigravity | CLI / 桌面版 | `~/.gemini/config/config.json` | Enterprise Gateway：`gateway.enabled = true`、`url`（去掉 `/v1` 尾段）、`apiKey`、`wireProtocol = "openai"` 及 `models` 列表；启用第三方网关会提示可回滚 |
+| Oh My Pi (omp) | CLI | `~/.omp/agent/models.yml`（兼容 `models.yaml`、`PI_CONFIG_DIR`） | `providers.evanone`（`baseUrl` / `api = "openai-completions"` / `apiKey` / `models`）；不动 `config.yml` 的 `modelRoles.default` |
+| MCode | CLI | `~/.minimax/config.yaml` | `custom_provider.evanone`（`kind = "custom"` / `api = "openai-completions"` / `options.baseURL` / `apiKey` / `models`）；仅在未另设默认时写 `defaultModel` |
+| GitHub Copilot CLI | CLI | `~/.copilot/providers.json`（`COPILOT_HOME` / `COPILOT_PROVIDERS_CONFIG`） | BYOK：`providers` 中 `name = "evanone"` 与 `models` 中 `provider = "evanone"` 条目；严格 JSON，含额外键的条目会被拒绝 |
 
-**安装探测**：配置目录、`PATH` / `%APPDATA%\npm` / `~/.local/bin` 可执行文件、`WindowsApps` / `Packages` 的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*`）、开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等）；找到的应用默认勾选。
-
-**调研完成、待适配**（schema 来源：cc-switch 源码 `src-tauri/src/*_config.rs`）：Kimi Code（`~/.kimi-code/config.toml` 的 provider/model）、ZCode（`~/.zcode/v2/provider_config.json`）、Qoder（`~/.qoder` / `~/.qoder-cn` 的 `settings.json`）、Grok Build（`~/.grok/config.toml`）、DeepSeek Harness（`~/.dsh` 的 profiles `cordis.patch.yml`）、Antigravity（`~/.gemini/config/config.json` 的 Enterprise Gateway）、Oh My Pi（`~/.omp/agent/models.yml`）、MCode（`~/.minimax/config.yaml`）、GitHub Copilot CLI（`~/.copilot/providers.json` BYOK）。
+**安装探测**：配置目录、`PATH` / `%APPDATA%\npm` / `~/.local/bin` 可执行文件、`WindowsApps` / `Packages` 的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*`）、开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等），以及上表列出的环境变量与配置目录；找到的应用默认勾选。
 
 ## 安全与不破坏原配置
 
@@ -67,8 +74,8 @@ evanone-connect/
 │  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
-│  │  ├─ adapters/         mod.rs（注册表/探测） claude.rs claude_desktop.rs codex.rs opencode.rs ccswitch.rs gemini_cli.rs models_json.rs(workbuddy/codebuddy) openclaw.rs hermes.rs pi.rs
-│  │  └─ tests.rs          32 项单元/端到端测试 + 4 项联网/本机探测快照（ignored）
+│  │  ├─ adapters/         mod.rs（注册表/探测） + 20 个客户端适配器（见上表）
+│  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
 │  └─ icons/
 ├─ dev/                    界面预览生成器（gen_preview.py，模拟后端）与截图
 ├─ dist/                   打包好的安装包
@@ -83,12 +90,12 @@ evanone-connect/
 export PATH="/d/Rust/cargo/bin:$PATH" RUSTUP_HOME='D:/Rust/rustup' CARGO_HOME='D:/Rust/cargo'
 cd evanone-connect
 npm install
-cd src-tauri && cargo test                        # 32 项测试
+cd src-tauri && cargo test                        # 全部单元/端到端测试
 cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探测结果
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.3.0_x64-setup.exe`（约 3.8 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.4.0_x64-setup.exe`（约 4 MB，currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。
@@ -101,5 +108,5 @@ cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 - **Claude 桌面版**：只处理 Windows 的 `Claude-3p`（3p 第三方推理）目录；登录态/账号模式（1p）不在本工具范围内。
 - **WSL**：只写 Windows 侧配置，WSL 里的 `~/.claude` 需单独配置。
 - **代码签名**：尚未签名，首次运行可能出现 SmartScreen 提示。
-- **待适配（下一批）**：Kimi Code、ZCode、Qoder、Grok Build、DeepSeek Harness、Antigravity、Oh My Pi、MCode、GitHub Copilot CLI —— 形态与写入位置已从 cc-switch 源码确认，逐个补适配器即可。
+- **待适配**：暂无；cc-switch 中已调研的 20 个客户端均已完成适配器。
 - **Codex 模型目录（model_catalog_json）**：cc-switch 与 Codex++ 的做法都是克隆一份官方模板条目再批量改 `slug/display_name/context_window` 生成 catalog；我们的应用目前只写默认 `model`，不生成 catalog（避免因模板字段随 Codex 版本变化导致解析失败），列为下一步。

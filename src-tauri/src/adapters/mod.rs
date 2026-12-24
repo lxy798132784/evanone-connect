@@ -1,15 +1,24 @@
+pub mod agy;
 pub mod ccswitch;
 pub mod claude;
 pub mod claude_desktop;
 pub mod codebuddy;
 pub mod codex;
+pub mod copilot_cli;
+pub mod dsh;
 pub mod gemini_cli;
+pub mod grok_build;
 pub mod hermes;
+pub mod kimi;
+pub mod mcode;
 pub mod models_json;
+pub mod omp;
 pub mod openclaw;
 pub mod opencode;
 pub mod pi;
+pub mod qoder;
 pub mod workbuddy;
+pub mod zcode;
 
 use crate::model::*;
 use std::path::{Path, PathBuf};
@@ -131,6 +140,15 @@ pub fn build(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
         openclaw::ID => openclaw::build(home, ctx),
         hermes::ID => hermes::build(home, ctx),
         pi::ID => pi::build(home, ctx),
+        kimi::ID => kimi::build(home, ctx),
+        zcode::ID => zcode::build(home, ctx),
+        qoder::ID => qoder::build(home, ctx),
+        grok_build::ID => grok_build::build(home, ctx),
+        dsh::ID => dsh::build(home, ctx),
+        agy::ID => agy::build(home, ctx),
+        omp::ID => omp::build(home, ctx),
+        mcode::ID => mcode::build(home, ctx),
+        copilot_cli::ID => copilot_cli::build(home, ctx),
         other => AdapterOutput::err(other, other, "这个客户端还没有适配器，当前版本暂不支持。"),
     }
 }
@@ -167,16 +185,15 @@ const CATALOG: &[Meta] = &[
     Meta { id: openclaw::ID, name: openclaw::NAME, desc: openclaw::DESC, path_hint: "~/.openclaw/openclaw.json", supported: true },
     Meta { id: hermes::ID, name: hermes::NAME, desc: hermes::DESC, path_hint: "%LOCALAPPDATA%\\hermes\\config.yaml", supported: true },
     Meta { id: pi::ID, name: pi::NAME, desc: pi::DESC, path_hint: "~/.pi/agent/models.json", supported: true },
-    // ---- 调研完成、待适配（schema 来自 cc-switch 源码，适配器尚未实现）----
-    Meta { id: "kimi", name: "Kimi Code", desc: "~/.kimi-code/config.toml 的 provider 与 model 条目（TOML，累加式）", path_hint: "待适配", supported: false },
-    Meta { id: "zcode", name: "ZCode", desc: "~/.zcode/v2/provider_config.json 的个人供应商层", path_hint: "待适配", supported: false },
-    Meta { id: "qoder", name: "Qoder", desc: "Qoder CLI 的 settings.json（国际版 ~/.qoder 与国内版 ~/.qoder-cn）", path_hint: "待适配", supported: false },
-    Meta { id: "grok_build", name: "Grok Build", desc: "~/.grok/config.toml 的自定义模型供应商", path_hint: "待适配", supported: false },
-    Meta { id: "dsh", name: "DeepSeek Harness", desc: "~/.dsh 的 profiles 与 credentials（cordis.patch.yml）", path_hint: "待适配", supported: false },
-    Meta { id: "agy", name: "Antigravity", desc: "~/.gemini/config/config.json 的 Enterprise Gateway 配置", path_hint: "待适配", supported: false },
-    Meta { id: "omp", name: "Oh My Pi (omp)", desc: "~/.omp/agent/models.yml 的 providers 条目", path_hint: "待适配", supported: false },
-    Meta { id: "mcode", name: "MCode", desc: "~/.minimax/config.yaml 的供应商配置", path_hint: "待适配", supported: false },
-    Meta { id: "copilot_cli", name: "GitHub Copilot CLI", desc: "~/.copilot/providers.json 的自带模型（BYOK）", path_hint: "待适配", supported: false },
+    Meta { id: kimi::ID, name: kimi::NAME, desc: kimi::DESC, path_hint: "~/.kimi-code/config.toml", supported: true },
+    Meta { id: zcode::ID, name: zcode::NAME, desc: zcode::DESC, path_hint: "~/.zcode/v2/provider_config.json", supported: true },
+    Meta { id: qoder::ID, name: qoder::NAME, desc: qoder::DESC, path_hint: "~/.qoder / ~/.qoder-cn/settings.json", supported: true },
+    Meta { id: grok_build::ID, name: grok_build::NAME, desc: grok_build::DESC, path_hint: "~/.grok/config.toml", supported: true },
+    Meta { id: dsh::ID, name: dsh::NAME, desc: dsh::DESC, path_hint: "~/.dsh/.credentials.yaml + cordis.patch.yml", supported: true },
+    Meta { id: agy::ID, name: agy::NAME, desc: agy::DESC, path_hint: "~/.gemini/config/config.json", supported: true },
+    Meta { id: omp::ID, name: omp::NAME, desc: omp::DESC, path_hint: "~/.omp/agent/models.yml", supported: true },
+    Meta { id: mcode::ID, name: mcode::NAME, desc: mcode::DESC, path_hint: "~/.minimax/config.yaml", supported: true },
+    Meta { id: copilot_cli::ID, name: copilot_cli::NAME, desc: copilot_cli::DESC, path_hint: "~/.copilot/providers.json", supported: true },
 ];
 
 pub fn display_name(id: &str) -> String {
@@ -344,17 +361,63 @@ fn pi_surfaces(e: &Env) -> Vec<SurfaceInfo> {
     vec![s("cli", "CLI", e.home.join(".pi").is_dir())]
 }
 
-fn planned_surfaces(e: &Env, id: &str) -> Vec<SurfaceInfo> {
+fn env_set(name: &str) -> bool {
+    std::env::var_os(name).map(|v| !v.is_empty()).unwrap_or(false)
+}
+
+fn extra_surfaces(e: &Env, id: &str) -> Vec<SurfaceInfo> {
     match id {
-        "kimi" => vec![s("cli", "CLI", e.home.join(".kimi-code").is_dir() || has_binary("kimi"))],
-        "zcode" => vec![s("cli", "CLI", e.home.join(".zcode").is_dir())],
-        "qoder" => vec![s("cli", "CLI", e.home.join(".qoder").is_dir() || e.home.join(".qoder-cn").is_dir())],
-        "grok_build" => vec![s("cli", "CLI", e.home.join(".grok").is_dir())],
-        "dsh" => vec![s("cli", "CLI", e.home.join(".dsh").is_dir())],
-        "agy" => vec![s("cli", "CLI", e.home.join(".gemini/config/config.json").is_file() || e.has_start_menu("antigravity"))],
-        "omp" => vec![s("cli", "CLI", e.home.join(".omp").is_dir())],
-        "mcode" => vec![s("cli", "CLI", e.home.join(".minimax").is_dir())],
-        "copilot_cli" => vec![s("cli", "CLI", e.home.join(".copilot").is_dir() || has_binary("copilot"))],
+        kimi::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("KIMI_CODE_HOME") || e.home.join(".kimi-code").is_dir() || has_binary("kimi"),
+        )],
+        zcode::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("ZCODE_CONFIG_DIR") || e.home.join(".zcode").is_dir() || has_binary("zcode"),
+        )],
+        qoder::ID => vec![
+            s("cli", "国际版", env_set("QODER_CONFIG_DIR") || e.home.join(".qoder").is_dir() || has_binary("qodercli")),
+            s("cli", "国内版", env_set("QODERCN_CONFIG_DIR") || e.home.join(".qoder-cn").is_dir() || has_binary("qoderclicn")),
+        ],
+        grok_build::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("GROK_CONFIG_DIR") || e.home.join(".grok").is_dir() || has_binary("grok"),
+        )],
+        dsh::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("DSH_HOME") || e.home.join(".dsh").is_dir() || has_binary("dsh"),
+        )],
+        agy::ID => vec![s(
+            "cli",
+            "CLI / 桌面版",
+            env_set("AGY_CONFIG_DIR")
+                || e.home.join(".gemini/config/config.json").is_file()
+                || e.home.join(".gemini/antigravity").is_dir()
+                || e.has_start_menu("antigravity")
+                || has_binary("agy"),
+        )],
+        omp::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("PI_CONFIG_DIR") || e.home.join(".omp").is_dir() || has_binary("omp"),
+        )],
+        mcode::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("MINIMAX_CONFIG_DIR") || e.home.join(".minimax").is_dir() || has_binary("mcode"),
+        )],
+        copilot_cli::ID => vec![s(
+            "cli",
+            "CLI",
+            env_set("COPILOT_PROVIDERS_CONFIG")
+                || env_set("COPILOT_HOME")
+                || e.home.join(".copilot").is_dir()
+                || has_binary("copilot"),
+        )],
         _ => vec![],
     }
 }
@@ -376,7 +439,7 @@ pub fn detect_all(home: &Path) -> Vec<TargetInfo> {
                 id if id == openclaw::ID => openclaw_surfaces(&env),
                 id if id == hermes::ID => hermes_surfaces(&env),
                 id if id == pi::ID => pi_surfaces(&env),
-                other => planned_surfaces(&env, other),
+                other => extra_surfaces(&env, other),
             };
             let installed = surfaces.iter().any(|x| x.installed)
                 || (m.id == codex::ID && env.home.join(".codex").is_dir())

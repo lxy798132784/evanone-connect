@@ -1,4 +1,4 @@
-use crate::adapters::{self, ccswitch, claude, claude_desktop, codebuddy, codex, gemini_cli, hermes, models_json, openclaw, opencode, pi, workbuddy, Ctx, WriteJob, SLUG};
+use crate::adapters::{self, agy, ccswitch, claude, claude_desktop, codebuddy, codex, copilot_cli, dsh, gemini_cli, grok_build, hermes, kimi, mcode, models_json, omp, openclaw, opencode, pi, qoder, workbuddy, zcode, Ctx, WriteJob, SLUG};
 use crate::fsutil::{mask, strip_jsonc};
 use crate::model::Settings;
 use rusqlite::Connection;
@@ -944,4 +944,251 @@ fn workbuddy_real_array_shape() {
     std::fs::write(&p, content).unwrap();
     let out2 = models_json::build(&spec, &p, &ctx());
     assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn kimi_toml_merge_and_idempotent() {
+    let home = tmp_home("kimi");
+    let p = home.join(".kimi-code").join("config.toml");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let initial = "# keep this comment\ndefault_model = 'official/k3'\n\n[providers.official]\ntype = 'kimi'\nbase_url = 'https://api.kimi.com/coding/v1'\napi_key = 'keep'\n\n[models.'official/k3']\nprovider = 'official'\nmodel = 'k3'\nmax_context_size = 262144\n";
+    std::fs::write(&p, initial).unwrap();
+
+    let out = kimi::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    assert!(content.contains("# keep this comment"), "comments preserved, got:\n{content}");
+    assert!(content.contains("api_key = 'keep'"), "foreign provider preserved");
+    assert!(content.contains("[models.'official/k3']"), "foreign model preserved");
+    assert!(content.contains("base_url = \"https://api.evanone.com/v1\""));
+    assert!(content.contains("api_key = \"sk-test-1234567890abcdef\""));
+    assert!(content.contains("default_model = \"evanone/claude-sonnet-4-6\""));
+    assert!(content.contains("[models.\"evanone/claude-opus-4-6\"]"));
+    std::fs::write(&p, &content).unwrap();
+    assert!(kimi::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+
+    std::fs::write(&p, "not = [valid").unwrap();
+    assert!(!kimi::build(&home, &ctx()).plan.ok, "broken TOML should be refused");
+}
+
+#[test]
+fn zcode_provider_rule_merge_and_idempotent() {
+    let home = tmp_home("zcode");
+    let p = home.join(".zcode").join("v2").join("provider_config.json");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(
+        &p,
+        r#"{"schemaVersion":1,"config":{"defaultModelSelection":{"providerId":"foreign","modelId":"m"},"providerConfigRules":{"providerRules":[{"providerId":"foreign","config":{"access":{"type":"api-key","apiKey":"keep"}}}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]}}}"#,
+    )
+    .unwrap();
+
+    let out = zcode::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["schemaVersion"], 1);
+    assert_eq!(v["config"]["defaultModelSelection"]["providerId"], "foreign", "selection untouched");
+    let rules = v["config"]["providerConfigRules"]["providerRules"].as_array().unwrap();
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules[0]["providerId"], "foreign");
+    assert_eq!(rules[1]["providerId"], "evanone");
+    assert_eq!(rules[1]["config"]["access"]["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(rules[1]["config"]["api"]["baseUrl"], "https://api.evanone.com/v1");
+    assert_eq!(rules[1]["config"]["api"]["type"], "openai-chat-completions");
+    assert_eq!(rules[1]["config"]["modelOrder"].as_array().unwrap().len(), 2);
+    assert!(v.get("providerOrder").is_none(), "providerOrder must not be written");
+    std::fs::write(&p, &content).unwrap();
+    assert!(zcode::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn qoder_settings_merge_and_idempotent() {
+    let home = tmp_home("qoder");
+    let global = home.join(".qoder").join("settings.json");
+    let cn = home.join(".qoder-cn").join("settings.json");
+    std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(cn.parent().unwrap()).unwrap();
+    std::fs::write(
+        &global,
+        "// comment\n{\"model\":{\"name\":\"other/m1\"},\"providers\":{\"other\":{\"baseUrl\":\"https://keep.test\",\"apiKey\":\"keep\"}}}",
+    )
+    .unwrap();
+    std::fs::write(&cn, "{\"providers\":{}}").unwrap();
+
+    let out = qoder::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    assert!(out.plan.warnings.iter().any(|w| w.contains("注释")));
+    let g = writes_of(&out, &global).expect("global settings written");
+    let c = writes_of(&out, &cn).expect("cn settings written");
+    let gv: serde_json::Value = serde_json::from_str(&g).unwrap();
+    let cv: serde_json::Value = serde_json::from_str(&c).unwrap();
+    assert_eq!(gv["model"]["name"], "other/m1", "existing default preserved");
+    assert_eq!(gv["providers"]["other"]["apiKey"], "keep");
+    assert_eq!(gv["providers"]["evanone"]["protocol"], "openai");
+    assert_eq!(gv["providers"]["evanone"]["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(gv["providers"]["evanone"]["models"].as_array().unwrap().len(), 2);
+    assert_eq!(cv["providers"]["evanone"]["baseUrl"], "https://api.evanone.com/v1");
+    std::fs::write(&global, &g).unwrap();
+    std::fs::write(&cn, &c).unwrap();
+    assert!(qoder::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn grok_build_toml_merge_and_idempotent() {
+    let home = tmp_home("grok");
+    let p = home.join(".grok").join("config.toml");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, "# keep\n[mcp_servers.echo]\ncommand = \"echo\"\n").unwrap();
+
+    let out = grok_build::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    assert!(content.contains("# keep"));
+    assert!(content.contains("[mcp_servers.echo]"));
+    assert!(content.contains("default = \"evanone/claude-sonnet-4-6\""));
+    assert!(content.contains("[model.\"evanone/claude-opus-4-6\"]"));
+    assert!(content.contains("api_backend = \"responses\""));
+    assert!(content.contains("api_key = \"sk-test-1234567890abcdef\""));
+    std::fs::write(&p, &content).unwrap();
+    assert!(grok_build::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn dsh_credentials_and_patch_merge_and_idempotent() {
+    let home = tmp_home("dsh");
+    let cred = home.join(".dsh").join(".credentials.yaml");
+    let patch = home.join(".dsh").join("profiles").join("web").join("cordis.patch.yml");
+    std::fs::create_dir_all(cred.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(patch.parent().unwrap()).unwrap();
+    std::fs::write(&cred, "version: 1\nrefs:\n  FOREIGN_KEY: keep-secret\n").unwrap();
+    std::fs::write(&patch, "- id: other\n  config:\n    keep: true\n").unwrap();
+
+    let out = dsh::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let cred_next = writes_of(&out, &cred).expect("credentials written");
+    let patch_next = writes_of(&out, &patch).expect("patch written");
+    let cv: serde_yaml::Value = serde_yaml::from_str(&cred_next).unwrap();
+    assert_eq!(cv["refs"]["FOREIGN_KEY"], "keep-secret");
+    assert_eq!(cv["refs"]["EVANONE_CONNECT_API_KEY"], "sk-test-1234567890abcdef");
+    let pv: serde_yaml::Value = serde_yaml::from_str(&patch_next).unwrap();
+    let arr = pv.as_sequence().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["config"]["keep"], true);
+    let prov = &arr[1]["config"]["providers"]["evanone"];
+    assert_eq!(prov["apiKeyEnv"], "EVANONE_CONNECT_API_KEY");
+    assert_eq!(prov["baseURL"], "https://api.evanone.com/v1");
+    assert_eq!(prov["models"].as_sequence().unwrap().len(), 2);
+    assert!(!patch_next.contains("sk-test-1234567890abcdef"), "profile patch must not contain raw key");
+    std::fs::write(&cred, &cred_next).unwrap();
+    std::fs::write(&patch, &patch_next).unwrap();
+    assert!(dsh::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn agy_gateway_merge_and_idempotent() {
+    let home = tmp_home("agy");
+    let p = home.join(".gemini").join("config").join("config.json");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, r#"{"caCertPath":"/tmp/ca.pem","gateway":{"enabled":false,"url":"https://old.test"}}"#).unwrap();
+
+    let out = agy::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["caCertPath"], "/tmp/ca.pem");
+    assert_eq!(v["gateway"]["enabled"], true);
+    assert_eq!(v["gateway"]["url"], "https://api.evanone.com", "version suffix stripped");
+    assert_eq!(v["gateway"]["wireProtocol"], "openai");
+    assert_eq!(v["gateway"]["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(v["models"]["defaultModelId"], "claude-sonnet-4-6");
+    assert_eq!(v["models"]["list"].as_array().unwrap().len(), 2);
+    std::fs::write(&p, &content).unwrap();
+    assert!(agy::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn omp_yaml_merge_and_idempotent() {
+    let home = tmp_home("omp");
+    let p = home.join(".omp").join("agent").join("models.yml");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, "# keep\nproviders:\n  other:\n    baseUrl: https://keep.test\n    apiKey: keep\n").unwrap();
+
+    let out = omp::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    assert!(out.plan.warnings.iter().any(|w| w.contains("注释")));
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
+    assert_eq!(v["providers"]["other"]["apiKey"], "keep");
+    assert_eq!(v["providers"]["evanone"]["api"], "openai-completions");
+    assert_eq!(v["providers"]["evanone"]["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(v["providers"]["evanone"]["models"].as_sequence().unwrap().len(), 2);
+    std::fs::write(&p, &content).unwrap();
+    assert!(omp::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn mcode_yaml_merge_and_idempotent() {
+    let home = tmp_home("mcode");
+    let p = home.join(".minimax").join("config.yaml");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, "minimax_api:\n  apiKey: keep-secret\ncustom_provider:\n  other:\n    name: Keep\n").unwrap();
+
+    let out = mcode::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    assert!(out.plan.warnings.iter().any(|w| w.contains("注释")));
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
+    assert_eq!(v["minimax_api"]["apiKey"], "keep-secret");
+    assert_eq!(v["custom_provider"]["other"]["name"], "Keep");
+    assert_eq!(v["custom_provider"]["evanone"]["options"]["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(v["defaultModel"], "custom_provider:evanone/claude-sonnet-4-6");
+    std::fs::write(&p, &content).unwrap();
+    assert!(mcode::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn copilot_cli_byok_merge_and_idempotent() {
+    let home = tmp_home("copilot");
+    let p = home.join(".copilot").join("providers.json");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(
+        &p,
+        r#"{"providers":[{"name":"foundry","type":"openai","baseUrl":"http://localhost:5272/v1"}],"models":[{"id":"phi","provider":"foundry"},{"id":"old","provider":"evanone"}]}"#,
+    )
+    .unwrap();
+
+    let out = copilot_cli::build(&home, &ctx());
+    assert!(out.plan.ok, "plan err: {:?}", out.plan.error);
+    let content = writes_of(&out, &p).expect("should write");
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["providers"].as_array().unwrap().len(), 2);
+    assert_eq!(v["providers"][0]["name"], "foundry");
+    assert_eq!(v["providers"][1]["name"], "evanone");
+    assert_eq!(v["providers"][1]["wireApi"], "completions");
+    assert_eq!(v["providers"][1]["apiKey"], "sk-test-1234567890abcdef");
+    let ours: Vec<&serde_json::Value> = v["models"].as_array().unwrap().iter().filter(|m| m["provider"] == "evanone").collect();
+    assert_eq!(ours.len(), 2, "stale evanone model replaced");
+    assert_eq!(ours[0]["id"], "claude-sonnet-4-6");
+    assert_eq!(v["models"][0]["id"], "phi");
+    std::fs::write(&p, &content).unwrap();
+    assert!(copilot_cli::build(&home, &ctx()).writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn catalog_all_supported_and_buildable() {
+    let home = tmp_home("catalog");
+    let targets = adapters::detect_all(&home);
+    assert_eq!(targets.len(), 20);
+    assert!(targets.iter().all(|t| t.supported), "all catalog entries should be supported");
+    for t in &targets {
+        let out = adapters::build(&home, &t.id, &ctx());
+        if (t.id == claude_desktop::ID && !home.join("AppData/Local/Claude-3p").is_dir())
+            || (t.id == ccswitch::ID && !home.join(".cc-switch/cc-switch.db").is_file())
+        {
+            // Claude 桌面版 / CC Switch 依赖真实安装产物，缺失时应优雅报错而不是写坏文件
+            assert!(!out.plan.ok && out.writes.is_empty());
+            continue;
+        }
+        assert!(out.plan.ok, "{} failed: {:?}", t.id, out.plan.error);
+    }
 }
