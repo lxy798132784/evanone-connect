@@ -7,11 +7,56 @@ use toml_edit::{value, DocumentMut, Table};
 
 pub const ID: &str = "codex";
 pub const NAME: &str = "Codex";
-pub const DESC: &str = "写入 ~/.codex/config.toml 的 [model_providers.evanone] 与 ~/.codex/auth.json（CLI / 桌面版 / Codex++ 共用）";
-pub const HINT: &str = "完全退出并重新打开 Codex 后生效。";
+pub const DESC: &str = "写入 ~/.codex/config.toml 的 [model_providers.evanone]、auth.json 与模型目录 evanone-model-catalog.json（CLI / 桌面版 / Codex++ 共用）";
+pub const HINT: &str = "完全退出并重新打开 Codex 后生效（app-server 只在启动时读模型目录，Codex++ 也需重开）。";
+
+const CATALOG_FILE: &str = "evanone-model-catalog.json";
+const CATALOG_TEMPLATE: &str = include_str!("../resources/codex_native_responses_template.json");
+
+/// 按启用的模型列表克隆 Codex 原生 Responses 模板生成目录。
+/// Codex 的目录解析器把 `base_instructions` 视为必填字段，所以必须基于完整模板克隆。
+fn build_catalog(models: &[String]) -> Value {
+    let template: Value = serde_json::from_str(CATALOG_TEMPLATE).unwrap_or_else(|_| json!({}));
+    let entries: Vec<Value> = models
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let mut entry = template.clone();
+            if let Some(obj) = entry.as_object_mut() {
+                obj.insert("slug".into(), json!(m));
+                obj.insert("display_name".into(), json!(m));
+                obj.insert("description".into(), json!(m));
+                obj.insert("visibility".into(), json!("list"));
+                obj.insert("priority".into(), json!(1000 + i));
+                obj.insert("context_window".into(), json!(262144));
+                obj.insert("max_context_window".into(), json!(262144));
+                obj.insert("additional_speed_tiers".into(), json!([]));
+                obj.insert("service_tiers".into(), json!([]));
+                obj.insert("availability_nux".into(), Value::Null);
+                obj.insert("upgrade".into(), Value::Null);
+            }
+            entry
+        })
+        .collect();
+    json!({ "models": entries })
+}
 
 fn toml_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// toml_edit 在新增顶层键时可能丢掉文件头独立注释，这里原样补回
+fn preserve_leading_comments(old: &str, mut content: String) -> String {
+    let leading: String = old
+        .lines()
+        .take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let trimmed = leading.trim();
+    if !trimmed.is_empty() && !content.starts_with(trimmed) {
+        content = format!("{leading}\n{content}");
+    }
+    content
 }
 
 /// 独立的最小 Codex 配置文本（给 CC Switch 的 settings_config 用）
@@ -95,17 +140,30 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
     }
     doc.insert("model_provider", value(SLUG));
 
-    let model = ctx.codex_model.trim();
+    // 顶层 model 必须出现在模型目录里，否则 Codex 读目录后找不到当前模型
+    let enabled = &ctx.models_enabled;
+    let preferred = ctx.codex_model.trim();
+    let model = if enabled.is_empty() {
+        preferred.to_string()
+    } else if !preferred.is_empty() && enabled.iter().any(|m| m == preferred) {
+        preferred.to_string()
+    } else {
+        enabled[0].clone()
+    };
     if !model.is_empty() {
         let prev_model = doc.get("model").and_then(|i| i.as_str()).unwrap_or("").to_string();
         if prev_model != model {
             cfg_changes.push(FieldChange {
                 field: "model".into(),
                 before: if prev_model.is_empty() { "（未设置）".into() } else { prev_model },
-                after: model.into(),
+                after: model.clone(),
             });
         }
-        doc.insert("model", value(model));
+        let mut item = value(model);
+        if let Some(prefix) = doc.get("model").and_then(|i| i.as_value()).and_then(|v| v.decor().prefix().cloned()) {
+            item.as_value_mut().unwrap().decor_mut().set_prefix(prefix);
+        }
+        doc.insert("model", item);
     }
 
     if !doc.contains_key("model_providers") {
@@ -147,7 +205,80 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
         });
     }
 
-    let cfg_content = doc.to_string();
+    // ---------- model_catalog_json ----------
+    let catalog_path = dir.join(CATALOG_FILE);
+    let mut catalog_plan: Option<(FilePlan, Option<WriteJob>)> = None;
+    if !enabled.is_empty() {
+        let prev_pointer = doc
+            .get("model_catalog_json")
+            .and_then(|i| i.as_str())
+            .unwrap_or("")
+            .to_string();
+        let is_ours = prev_pointer.is_empty()
+            || prev_pointer == CATALOG_FILE
+            || prev_pointer == catalog_path.to_string_lossy()
+            || prev_pointer.ends_with(&format!("/{CATALOG_FILE}"))
+            || prev_pointer.ends_with(&format!("\\{CATALOG_FILE}"));
+        if is_ours {
+            if prev_pointer != CATALOG_FILE {
+                cfg_changes.push(FieldChange {
+                    field: "model_catalog_json".into(),
+                    before: if prev_pointer.is_empty() { "（未设置）".into() } else { prev_pointer },
+                    after: CATALOG_FILE.into(),
+                });
+                let mut item = value(CATALOG_FILE);
+                if let Some(prefix) = doc
+                    .get("model_catalog_json")
+                    .and_then(|i| i.as_value())
+                    .and_then(|v| v.decor().prefix().cloned())
+                {
+                    item.as_value_mut().unwrap().decor_mut().set_prefix(prefix);
+                }
+                doc.insert("model_catalog_json", item);
+            }
+            let catalog_existed = catalog_path.exists();
+            let old_catalog = read_opt(&catalog_path).unwrap_or_default();
+            let content = serde_json::to_string_pretty(&build_catalog(enabled)).unwrap_or_default() + "\n";
+            let unchanged = catalog_existed && content == old_catalog;
+            let cchanges = if unchanged {
+                vec![]
+            } else {
+                vec![FieldChange {
+                    field: "models".into(),
+                    before: if catalog_existed { "（已有目录）".into() } else { "（不存在）".into() },
+                    after: format!("{} 个模型（基于 Codex 原生 Responses 模板）", enabled.len()),
+                }]
+            };
+            catalog_plan = Some((
+                FilePlan {
+                    path: catalog_path.display().to_string(),
+                    action: if unchanged {
+                        "unchanged"
+                    } else if catalog_existed {
+                        "modify"
+                    } else {
+                        "create"
+                    }
+                    .into(),
+                    changes: cchanges,
+                    note: Some("只生成 evanone 自有目录文件，含 Codex 必需的 base_instructions 等字段".into()),
+                },
+                if unchanged {
+                    None
+                } else {
+                    Some(WriteJob::File { path: catalog_path, content })
+                },
+            ));
+        } else {
+            warnings.push(format!(
+                "config.toml 的 model_catalog_json 指向你的自定义目录（{prev_pointer}），本次保留不改，也不生成 evanone 目录。"
+            ));
+        }
+    } else if doc.get("model_catalog_json").and_then(|i| i.as_str()).is_some() {
+        warnings.push("还没有启用任何模型：Codex 模型目录未更新，仍保留上次生成的目录与指针。".into());
+    }
+
+    let cfg_content = preserve_leading_comments(&old_cfg, doc.to_string());
     let cfg_unchanged = existed_cfg && cfg_content == old_cfg;
 
     // ---------- auth.json ----------
@@ -210,6 +341,12 @@ pub fn build(home: &Path, ctx: &Ctx) -> AdapterOutput {
     });
     if do_auth && !auth_unchanged {
         writes.push(WriteJob::File { path: auth_path, content: auth_content });
+    }
+    if let Some((plan, write)) = catalog_plan {
+        files.push(plan);
+        if let Some(w) = write {
+            writes.push(w);
+        }
     }
 
     AdapterOutput {

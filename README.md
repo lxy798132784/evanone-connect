@@ -19,7 +19,7 @@
   - **OpenCode**：`providers.evanone.models` 只写入启用的模型，并设 `model = evanone/<首个启用模型>`；
   - **Claude 桌面版**：`inferenceModels` 只写入启用的模型；
   - **Claude Code**：高级设置里的模型映射输入框带下拉候选（来自启用模型），可一键填入；
-  - **Codex**：`model` 可选启用模型（拉取后默认补 `gpt/codex/sol` 类模型，可改）；
+  - **Codex**：`model` 自动对齐启用模型（优先使用你填的 `codex_model`，否则取首个启用模型）；按启用模型克隆 Codex 原生 Responses 模板生成 `~/.codex/evanone-model-catalog.json`（含 Codex 必需的 `base_instructions`、`shell_type = "shell_command"`、`supported_reasoning_levels` 等），并在 `config.toml` 写 `model_catalog_json = "evanone-model-catalog.json"`；若 `model_catalog_json` 已指向你的自定义目录则保持不动并提示；
   - **CC Switch**：Claude / Codex 两行供应商的模型配置跟随当前选择。
 
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
@@ -30,7 +30,7 @@
 |---|---|---|---|
 | Claude Code | CLI | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` + 可选模型映射；移除冲突的 `ANTHROPIC_API_KEY`；保留 `permissions`/`hooks`/MCP |
 | Claude 桌面版 | 桌面版（3p 第三方推理） | `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json`、`configLibrary\<id>.json`、`_meta.json` | 确保 `deploymentMode = "3p"`；新增/更新名为 `Evanone` 的 gateway 配置（`inferenceGatewayBaseUrl` / `inferenceGatewayApiKey` / `inferenceModels` = 启用模型）；`_meta.json` 登记并指向它，保留其它条目 |
-| Codex | CLI / 桌面版 / Codex++（共用） | `~/.codex/config.toml` + `auth.json` | `model_provider = "evanone"`、`model`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`）；`auth.json` 的 `OPENAI_API_KEY`；`toml_edit` 就地改，注释与 MCP 保留 |
+| Codex | CLI / 桌面版 / Codex++（共用） | `~/.codex/config.toml` + `auth.json` + `evanone-model-catalog.json` | `model_provider = "evanone"`、`model`、`model_catalog_json`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`）；`auth.json` 的 `OPENAI_API_KEY`；按启用模型生成完整目录（含 `base_instructions`）；`toml_edit` 就地改，注释与 MCP 保留 |
 | OpenCode | CLI | `~/.config/opencode/opencode.json(c)` | v2 `providers.evanone`（`anthropic-compatible`、`settings.baseURL`、`settings.apiKey`、`models` = 启用模型）+ 顶层 `model`；v1 回退 `provider` + `npm` |
 | CC Switch | 桌面版 | `~/.cc-switch/cc-switch.db`（SQLite） | 新增/更新 `evanone-claude`、`evanone-codex` 两行（`is_current` 保持 0）；表结构校验 + `VACUUM INTO` 快照 + SQL undo |
 | Gemini CLI | CLI | `~/.gemini/.env` | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL`（合并已有 `.env`，其余变量逐行保留） |
@@ -75,6 +75,7 @@ evanone-connect/
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
 │  │  ├─ adapters/         mod.rs（注册表/探测） + 20 个客户端适配器（见上表）
+│  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
 │  └─ icons/
 ├─ dev/                    界面预览生成器（gen_preview.py，模拟后端）与截图
@@ -95,7 +96,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.4.0_x64-setup.exe`（约 4 MB，currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.5.0_x64-setup.exe`（约 4 MB，currentUser 安装），并复制到 `dist/`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。
@@ -109,4 +110,4 @@ cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 - **WSL**：只写 Windows 侧配置，WSL 里的 `~/.claude` 需单独配置。
 - **代码签名**：尚未签名，首次运行可能出现 SmartScreen 提示。
 - **待适配**：暂无；cc-switch 中已调研的 20 个客户端均已完成适配器。
-- **Codex 模型目录（model_catalog_json）**：cc-switch 与 Codex++ 的做法都是克隆一份官方模板条目再批量改 `slug/display_name/context_window` 生成 catalog；我们的应用目前只写默认 `model`，不生成 catalog（避免因模板字段随 Codex 版本变化导致解析失败），列为下一步。
+- **Codex 模型目录（model_catalog_json）**：已按 cc-switch 与 Codex++ 做法基于原生 Responses 中性模板生成 `evanone-model-catalog.json`（含 `base_instructions` 等必填字段）；Codex 的 app-server 只在启动时读一次目录，必须完全退出 Codex / Codex++ 再重开才会刷新模型列表。

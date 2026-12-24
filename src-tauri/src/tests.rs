@@ -134,11 +134,42 @@ fn codex_preserves_comments_and_other_sections() {
     assert_eq!(av["OPENAI_API_KEY"], "sk-test-1234567890abcdef");
     assert_eq!(av["tokens"]["id"], "keepme");
 
+    let cat = dir.join("evanone-model-catalog.json");
+    let new_cat = writes_of(&out, &cat).expect("catalog should be written");
+    let catv: serde_json::Value = serde_json::from_str(&new_cat).unwrap();
+    assert_eq!(catv["models"].as_array().unwrap().len(), 2);
+    assert_eq!(catv["models"][0]["slug"], "claude-sonnet-4-6");
+    assert!(catv["models"][0]["base_instructions"].is_string(), "base_instructions is required by Codex");
+    assert_eq!(catv["models"][0]["shell_type"], "shell_command");
+    assert_eq!(catv["models"][0]["visibility"], "list");
+    assert_eq!(doc["model_catalog_json"].as_str().unwrap(), "evanone-model-catalog.json");
+    assert_eq!(doc["model"].as_str().unwrap(), "claude-sonnet-4-6");
+
     // 回写后应幂等
     std::fs::write(&cfg, &new_cfg).unwrap();
     std::fs::write(&auth, &new_auth).unwrap();
+    std::fs::write(&cat, &new_cat).unwrap();
     let out2 = codex::build(&home, &ctx());
     assert!(out2.writes.is_empty(), "second run should be a no-op");
+}
+
+#[test]
+fn codex_respects_custom_model_catalog_pointer() {
+    let home = tmp_home("codex-catalog-guard");
+    let dir = home.join(".codex");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("config.toml");
+    std::fs::write(
+        &cfg,
+        "model_catalog_json = \"my-own-catalog.json\"\nmodel_provider = \"custom\"\n",
+    )
+    .unwrap();
+    let out = codex::build(&home, &ctx());
+    assert!(out.plan.ok);
+    assert!(out.plan.warnings.iter().any(|w| w.contains("自定义目录")));
+    let new_cfg = writes_of(&out, &cfg).unwrap();
+    assert!(new_cfg.contains("model_catalog_json = \"my-own-catalog.json\""), "pointer untouched");
+    assert!(writes_of(&out, &dir.join("evanone-model-catalog.json")).is_none(), "no catalog generated");
 }
 
 #[test]
@@ -347,7 +378,9 @@ fn end_to_end_apply_then_rollback() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let res = crate::do_apply(&state, "sk-test-1234567890abcdef".into(), Settings::default(), targets);
+    let mut settings = Settings::default();
+    settings.opencode_models = vec!["claude-sonnet-4-6".into()];
+    let res = crate::do_apply(&state, "sk-test-1234567890abcdef".into(), settings, targets);
     assert!(res.can_rollback);
     assert!(!res.tx_id.is_empty());
     for r in &res.results {
@@ -362,6 +395,9 @@ fn end_to_end_apply_then_rollback() {
     let cfg_now = std::fs::read_to_string(&cfg_p).unwrap();
     assert!(cfg_now.contains("# keep me"));
     assert!(cfg_now.contains("[model_providers.evanone]"));
+    assert!(cfg_now.contains("model_catalog_json = \"evanone-model-catalog.json\""));
+    let cat = home.join(".codex").join("evanone-model-catalog.json");
+    assert!(cat.is_file(), "Codex 模型目录应被创建");
     let op = home.join(".config").join("opencode").join("opencode.json");
     assert!(op.is_file(), "opencode 配置应被创建");
     {
@@ -383,6 +419,7 @@ fn end_to_end_apply_then_rollback() {
     assert_eq!(std::fs::read_to_string(&cfg_p).unwrap(), cfg_orig);
     assert_eq!(std::fs::read_to_string(&auth_p).unwrap(), auth_orig);
     assert!(!op.exists(), "新建的 opencode 配置应在回滚时被删除");
+    assert!(!cat.exists(), "新建的 Codex 模型目录应在回滚时被删除");
     {
         let conn = Connection::open(&db).unwrap();
         let n: i64 = conn
