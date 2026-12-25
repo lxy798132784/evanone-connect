@@ -1,7 +1,7 @@
 # Evanone Connect
 
 把 API Key 一键接入本机 AI 编程工具的 Windows 桌面应用（Tauri 2 + Rust + 原生前端）。
-支持**登录 evanone 本站账号**、**手动粘贴 Key（可接任意中转站 / OpenAI 兼容服务商）**、**第三方站点（20 套常见官方供应商与聚合模板，参考 CC Switch / Codex++）** 三种凭证来源；按**厂商 / 开源组**拆分为 **38 张独立版本卡片**（CLI、原生 CLI、桌面版、VS Code 插件、Visual Studio 插件、国际版、国内版各自独立），提供**安装、更新、卸载、打开本地路径**；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
+支持**登录 evanone 本站账号**、**手动粘贴 Key（可接任意中转站 / OpenAI 兼容服务商）**、**第三方站点（20 套常见官方供应商与聚合模板，参考 CC Switch / Codex++）** 三种凭证来源；按**厂商 / 开源组**拆分为 **44 张独立版本卡片**（CLI、原生 CLI、桌面版、VS Code 插件、Visual Studio 插件、国际版、国内版各自独立），提供**安装、更新、卸载、打开本地路径**；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
 
 > 仓库：http://127.0.0.1:3000/lxy798132784/evanone-connect
 
@@ -9,7 +9,7 @@
 
 ### 0. 界面布局（参考 cc-switch / Codex++）
 - **左侧固定步骤栏 + 右侧单工作区 + 底部固定操作栏**：依次分为「连接与 Key」「模型列表」「目标应用」「高级设置」「导入记录」五个面板，同一时间只展示一个任务，不再上下堆叠长页；「预览并导入」常驻窗口底部，随时可点。
-- **38 张独立版本卡片与厂商分组**：拆分为 Anthropic、OpenAI、Google、Moonshot AI（Kimi）、腾讯、阿里巴巴（Qoder）、DeepSeek、MiniMax、智谱（Z.ai）、xAI、GitHub 与最后的「开源组」共 12 个分组；CLI、原生 CLI、桌面版、编辑器插件、Qoder 国际 CLI / 国内 CLI 各自成卡、独立配置。支持「全部 / 已安装 / 已选」筛选、厂商分组下拉筛选、搜索、「全选本组 / 取消本组」，长描述与写入路径收进卡片悬停提示；每张卡片右上角有「编辑」铅笔按钮（仅官方账号的 `codebuddy_vs` 卡无第三方 Key 规则，不开放编辑）。
+- **44 张独立版本卡片与厂商分组**：拆分为 Anthropic、OpenAI、Google、Moonshot AI（Kimi）、腾讯、阿里巴巴（Qoder / Qwen）、DeepSeek、MiniMax、智谱（Z.ai）、xAI、GitHub 与最后的「开源组」共 12 个分组；CLI、原生 CLI、桌面版、编辑器插件、Qoder 国际 CLI / 国内 CLI 各自成卡、独立配置。支持「全部 / 已安装 / 已选」筛选、厂商分组下拉筛选、搜索、「全选本组 / 取消本组」，长描述与写入路径收进卡片悬停提示；每张卡片右上角有「编辑」铅笔按钮（仅官方账号的 `codebuddy_vs`、`grok_bot` 卡无第三方 Key 规则，不开放编辑）。
 - **官网一键跳转（推广 evanone 中转站）**：顶栏常驻 `evanone.com ↗` 胶囊按钮、左侧栏底部 `evanone 中转站` 推广卡（「访问 evanone.com」）、「连接与 Key」页内的「打开官网 / 注册领取 Key」入口；点击后由 Rust 调用系统默认浏览器打开当前站点地址（仅允许 http/https），不在应用内 WebView 跳转，也不影响已选应用。
 - **模型列表工具条**：支持按名称搜索、「只看已启用」、「全部启用 / 全部停用」。
 - **双主题**：默认 Dark Lab 深色，左侧栏底部按钮可切换 Warm Paper 浅色并记忆；窗口默认 `1180×820`（最小 `980×700`），窄屏自动折叠为图标栏或顶部横向标签。
@@ -38,7 +38,7 @@
 
 
 ### 2.6 独立版本管理：安装 / 更新 / 卸载 / 打开本地路径（v0.8）
-- **一个卡片只对应一个独立版本**：38 张卡片与后端 `(app_id, edition_id)` 一一对应（如 `codex` = Codex CLI、`codex_desktop` = Codex 桌面版；`qoder` = Qoder CLI 国际版、`qoder_cn` = Qoder CLI 国内版、`qoder_desktop` = Qoder IDE 国际桌面版、`qoder_cn_desktop` = Qoder CN IDE 国内桌面版）。安装/更新弹窗只列出当前卡片这一个版本（查询传入 `editionId`），不会把不同版本放在一起切换或互相覆盖。
+- **一个卡片只对应一个独立版本**：44 张卡片与后端 `(app_id, edition_id)` 一一对应（如 `codex` = Codex CLI、`codex_desktop` = Codex 桌面版；`qoder` = Qoder CLI 国际版、`qoder_cn` = Qoder CLI 国内版、`qoder_desktop` = Qoder IDE 国际桌面版、`qoder_cn_desktop` = Qoder CN IDE 国内桌面版）。安装/更新弹窗只列出当前卡片这一个版本（查询传入 `editionId`），不会把不同版本放在一起切换或互相覆盖。
 - **四按钮状态矩阵（启用 / 禁用 / 真实隐藏）**：
   - 未安装且无运行任务：`安装` 显示可用、`更新` 隐藏、`卸载` 显示禁用、`打开本地路径` 显示禁用；
   - 已安装且无运行任务：`安装` 隐藏、`更新` 显示可用、`卸载` 显示可用、`打开本地路径` 显示可用；
@@ -98,9 +98,23 @@
 - **性能与刷新机制**：后端 `toolmgr/versions.rs` 使用最多 6 个并行工作线程批量探测，仅对**已安装**卡片联网查询官方最新版本（npm、winget-pkgs 清单、GitHub Release 重定向、扩展市场等），并对最新版本结果做 **10 分钟内存缓存**；前端通过局部 DOM 更新填充版本号，不会整屏重排或打断勾选。
 - **自动与手动刷新**：启动初始化后自动后台探测一次，切回「目标应用」页超过 5 分钟自动重查；安装/更新/卸载任务完成后自动重查本机版本。工具栏新增「**刷新版本**」按钮可随时手动强制重查官方最新版本；手动刷新失败弹出统一错误弹窗（带密钥脱敏与「重试检查」按钮），自动后台刷新失败静默降级、保留已显示的本机版本。
 
+### 2.10 Grok Bot、DSH 三形态拆卡与新 CLI 工具（v0.8.5）
+
+- **Grok Bot 桌面版（`grok_bot`）**：接入 xAI 官方 AI 队友客户端（winget `xAI.GrokBot` NSIS 包，支持自定义安装目录、静默安装/更新/卸载、启动/重启、当前版本与「有新版本」提示）。**注意产品形态差异**：Grok Bot 的 Bot 运行在**云端电脑**上，凭据保存在云端 Vault / Secrets，仅支持登录官方（Grok / xAI）账号，不支持本地写入第三方 API Key / Base URL。因此它与 CodeBuddy VS 插件一样按「仅官方账号」卡处理：批量「勾选已安装」与分组全选会自动跳过（避免误写无意义文件）、手动点击仍可勾选查看预览（0 处文件修改并提示原因）、铅笔按钮拦截；卸载只移除本机客户端，不影响云端 Bot、账号数据与云端 Vault。需要接第三方 OpenAI 接口时可用同组 `Grok Build CLI` 卡。
+- **DSH 拆分为三张独立卡（NEXT / 普通 Desktop / CLI）**：`dsh`（命令行 npm `@deepseek-ai/dsh`）、`dsh_next`（DSH NEXT 新版桌面版）、`dsh_desktop`（官网原版 DSH Desktop）共用 `app_id = "dsh"`，通过独立 `edition_id`（`cli` / `next` / `desktop`）隔离任务与安装记录：
+  - **版本解析走官网对应渠道**：只 GET 官网 `https://www.dshdesktop.cn/api/downloads/windows`（带 `fromweb=1`，NEXT 加 `&channel=next`，普通版不带 `channel`）的 `302 Location` 不跟随下载，解析真实包名与版本号（如 `DSH-NEXT-2.0.29-next-x64-Setup.exe` → `2.0.29-next`、`DSH-Desktop-2.0.18-x64-Setup.exe` → `2.0.18`），再拼 GitHub `anywhere-labs/dsh-desktop` 对应 tag（`v<版本>`）下载直链并读取同 Release 的 `SHA256SUMS.txt` 校验哈希。不能用 GitHub `/releases/latest` 推普通版（当前 latest 指向 NEXT），普通版兜底扫描 `releases.atom` 中纯 `x.y.z` 正式 tag。
+  - **安装与注册表严格分开**：`DshNextSetup`（默认 `%LOCALAPPDATA%\Programs\DSH NEXT`，注册表匹配 `DSH NEXT*`）与 `DshDesktopSetup`（默认 `...\DSH Desktop`，只匹配 `DSH Desktop*` 且排除 `next`/`beta`）互不串卡；例如本机只装 NEXT 时只有 `dsh_next` 亮「已安装」并显示 `v2.0.29-next`。
+  - **配置同源**：CLI、NEXT、普通 Desktop 官方均读取 `DSH_HOME`（默认 `~/.dsh`）的 `.credentials.yaml` 与 `profiles/*/cordis.patch.yml`，因此三张卡的「导入配置」复用同一套 DSH 写入逻辑（各自卡片 ID 预览与自定义规则独立）；桌面版同样支持启动/重启（按各自关键词定位 `DSH NEXT.exe` / `DSH Desktop.exe`，排除卸载器）与保留配置的官方卸载。
+- **再调研并新接入 4 张高价值卡（累计 44 张）**：
+  - **Qwen Code CLI（`qwen_code`）**：npm `@qwen-code/qwen-code`（命令 `qwen`）。写 `~/.qwen/settings.json` 官方现行 schema：`modelProviders.openai` **裸数组**（每项 `id` / `name` / `baseUrl` / `envKey: "EVANONE_CONNECT_API_KEY"` / `wireApi: "chat-completions"`）+ `env` 存放 Key + `security.auth.selectedType = "openai"` + `model.name` = 首个启用模型。只替换 `envKey` 为本工具环境变量的条目，保留用户其它 OpenAI 兼容模型条目；支持热加载。
+  - **Qwen Code VS Code 插件（`qwen_code_vscode`）**：官方扩展 `qwenlm.qwen-code-vscode-ide-companion`，独立 MarketPlace 安装/卸载卡，配置共用 `~/.qwen/settings.json`。
+  - **iFlow CLI（心流，`iflow`）**：npm `@iflow-ai/iflow-cli`（命令 `iflow`，官方要求 Node 22+，本工具便携 Node 22 自动兜底）。写 `~/.iflow/settings.json`：`selectedAuthType: "openai-compatible"`、`apiKey`、`baseUrl`、`modelName`（iFlow 启动时读取，导入后提示重启 CLI；OpenAI 兼容模式下官方云端 WebSearch/WebFetch 增强不可用已在提示中说明）。
+  - **Crush CLI（Charm 开源，`crush`）**：npm `@charmland/crush`（postinstall 拉取官方预编译二进制）。写 `~/.config/crush/crush.json`（遵循 `XDG_CONFIG_HOME`）：`providers.evanone`（`type: "openai-compat"`、`base_url`、`api_key`、带 `context_window`/`default_max_tokens` 的 `models`）并设 `models.large/small` 默认模型指向。
+  - **调研后暂不建议强行接入的方向**：Grok Build 桌面版（Agents Window）与 Trae 桌面 IDE 以各自官方账号生态为主、第三方 BYOK/自定义 Base URL 通道受限或与 CLI 配置链路不同；OpenAI 协议 BYOK 接入已由 Grok Build CLI、Qwen Code、iFlow、Crush 等明确支持自定义接口的工具覆盖。安装包与配置 schema 均已对照官方文档/源码确认后才落地。
+
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
-本机共 **38 张独立版本卡片**（覆盖 21 个产品/项目的 38 个独立版本形态）：
+本机共 **44 张独立版本卡片**（覆盖 25 个产品/项目的 44 个独立版本形态）：
 
 | 应用 | 形态 | 写入位置 | 写入内容 |
 |---|---|---|---|
@@ -126,7 +140,13 @@
 | Qoder IDE 桌面版（卡片 `qoder_desktop`） | 桌面版 | `~/.qoder/settings.json` | 独立 Inno 安装与卡片自定义规则 |
 | Grok Build | CLI | `~/.grok/config.toml` | `[models].default` + 每个启用模型一条 `[model."evanone/<模型>"]`（`model` / `base_url` / `name` / `api_key` / `api_backend = "responses"` / `context_window`） |
 | DeepSeek Harness (DSH) CLI（卡片 `dsh`） | CLI | `~/.dsh/.credentials.yaml` + `profiles/*/cordis.patch.yml` | Key 存 `refs.EVANONE_CONNECT_API_KEY`，各 profile 的 `llm-pi-ai` 补丁新增 `providers.evanone`（只按变量名引用 Key）；遇到 YAML 锚点/标签会拒绝写入；只匹配 PATH 上的 `dsh` 命令（npm 包 `@deepseek-ai/dsh`） |
-| DeepSeek Harness 桌面版 (DSH NEXT)（卡片 `dsh_desktop`） | 桌面版 · DSH NEXT | 同上（与 DSH 共用 `~/.dsh` 配置） | 官方桌面应用（`anywhere-labs/deepseek-harness-desktop`）GitHub NSIS 包静默安装并校验 `SHA256SUMS.txt`；按系统注册表 `DSH NEXT` 安装项识别（桌面版默认不往 PATH 注入 `dsh` 命令，因此「DSH CLI 未安装 + DSH NEXT 桌面版已安装」是正常组合）；卸载只移除程序本体，保留 `~/.dsh` 凭据与配置 |
+| DeepSeek Harness NEXT 桌面版（卡片 `dsh_next`） | 桌面版 · NEXT | 同上（与 CLI / 原版桌面版共用 `~/.dsh`） | 官网 `channel=next` 渠道 302 解析最新版 + GitHub `anywhere-labs/dsh-desktop` 同 tag `SHA256SUMS.txt` 校验 NSIS 包静默安装/更新；按注册表 `DSH NEXT*` 独立识别并显示 `2.0.29-next` 等版本号；支持自定义目录、启动/重启与保留配置卸载 |
+| DeepSeek Harness Desktop 桌面版（卡片 `dsh_desktop`） | 桌面版 · 原版 | 同上（与 CLI / NEXT 共用 `~/.dsh`） | 官网默认稳定渠道（原版 DSH Desktop，非 NEXT）302 解析 + GitHub 同 tag `SHA256SUMS.txt` 校验 NSIS 安装；注册表只匹配 `DSH Desktop*`（排除 next/beta），默认目录 `...\Programs\DSH Desktop` |
+| Grok Bot 桌面版（卡片 `grok_bot`） | 桌面版 · **仅官方账号** | **不写入任何配置（0 文件）** | winget `xAI.GrokBot` NSIS 安装/更新/卸载与启动/重启；云端电脑 + 云端 Vault 产品形态，导入安全跳过；卸载不影响云端 Bot 与账号数据 |
+| Qwen Code CLI（卡片 `qwen_code`） | CLI | `~/.qwen/settings.json` | `modelProviders.openai` 裸数组（`baseUrl` / `envKey` / `wireApi: "chat-completions"`）+ `env` 存 Key + `selectedType: "openai"` + `model.name`；保留其它 OpenAI 兼容模型条目，支持热加载；npm `@qwen-code/qwen-code` 安装 |
+| Qwen Code VS Code 插件（卡片 `qwen_code_vscode`） | VS Code 插件（`qwenlm.qwen-code-vscode-ide-companion`） | `~/.qwen/settings.json`（与 Qwen Code CLI 共用） | Marketplace VSIX 安装/更新/卸载；模型与接口配置同 Qwen Code CLI |
+| iFlow CLI（心流，卡片 `iflow`） | CLI | `~/.iflow/settings.json` | `selectedAuthType = "openai-compatible"` + `apiKey` + `baseUrl` + `modelName`；npm `@iflow-ai/iflow-cli`（Node 22 兜底）安装 |
+| Crush CLI（卡片 `crush`） | CLI | `~/.config/crush/crush.json`（遵循 `XDG_CONFIG_HOME`） | `providers.evanone`（`type: "openai-compat"` / `base_url` / `api_key` / `models`）+ `models.large/small` 默认模型；npm `@charmland/crush` 安装 |
 | Antigravity CLI（卡片 `agy`） | CLI | `~/.gemini/config/config.json` | Enterprise Gateway：`gateway.enabled = true`、`url`（去掉 `/v1` 尾段）、`apiKey`、`wireProtocol = "openai"` 及 `models` 列表；启用第三方网关会提示可回滚 |
 | Antigravity 桌面版（卡片 `agy_desktop`） | 桌面版 | `~/.gemini/config/config.json` | 独立 NSIS 桌面版安装与卡片自定义规则 |
 | Oh My Pi (omp) | CLI | `~/.omp/agent/models.yml`（兼容 `models.yaml`、`PI_CONFIG_DIR`） | `providers.evanone`（`baseUrl` / `api = "openai-completions"` / `apiKey` / `models`）；不动 `config.yml` 的 `modelRoles.default` |
@@ -147,7 +167,7 @@
 - **CLI 卡**：查找对应可执行文件 / shim（如 `claude.exe`/`claude.cmd`、`codex.exe`/`codex.cmd`、`dsh.cmd`），范围包括进程 PATH、用户注册表 PATH 与各卡默认/历史安装目录；npm 型 CLI 只认 `.cmd/.bat/.ps1` 或同级 `node_modules/<pkg>` 存在，避免原生 `.exe` 或同名文件被误判为 npm 版。
 - **桌面版卡**：按系统注册表卸载项（`DisplayName` 与卸载串，区分国内/国际版）或 MSIX 包（`WindowsApps` / `Packages`，排除 `PrimaryRuntime`）判定，并从 `InstallLocation` / 卸载器路径解析真实安装位置与版本号。
 - **插件卡**：VS Code 插件扫描扩展目录并排除 `.obsolete`；Visual Studio 插件扫描各 VS 实例扩展目录下的 `extension.vsixmanifest`。
-- **为什么升级后「已安装」数量可能与老版本不同**：v0.6 及以前把「存在配置目录（如 `~/.claude`、`~/.gemini`、`~/.copilot`、`~/.dsh`）」也算作已安装，容易误报——例如 Antigravity 会创建 `~/.gemini`，VS Code Copilot 插件会创建 `~/.copilot/ide`，Claude 桌面版/运行时会留下 `~/.claude`，但它们并不代表 `gemini` / `copilot` / `claude` 命令行已安装；同时老版本把桌面应用、插件与 CLI 混在一张卡上，拆分后 CodeBuddy（实际是 VS 2022 插件）和 DSH NEXT 桌面版（不注入 PATH 的 `dsh` 命令）在旧 CLI 卡上就不亮了。收紧口径后误报不再出现，而 Codex++、DSH NEXT 桌面版等真实安装的客户端现已提供专属独立卡准确识别。
+- **为什么升级后「已安装」数量可能与老版本不同**：v0.6 及以前把「存在配置目录（如 `~/.claude`、`~/.gemini`、`~/.copilot`、`~/.dsh`）」也算作已安装，容易误报——例如 Antigravity 会创建 `~/.gemini`，VS Code Copilot 插件会创建 `~/.copilot/ide`，Claude 桌面版/运行时会留下 `~/.claude`，但它们并不代表 `gemini` / `copilot` / `claude` 命令行已安装；同时老版本把桌面应用、插件与 CLI 混在一张卡上，拆分后 CodeBuddy（实际是 VS 2022 插件）和 DSH NEXT 桌面版（不注入 PATH 的 `dsh` 命令）在旧 CLI 卡上就不亮了。收紧口径后误报不再出现，而 Codex++、DSH NEXT 桌面版（v0.8.5 起由专属 `dsh_next` 卡识别，`dsh_desktop` 只识别普通原版）等真实安装的客户端现已提供专属独立卡准确识别。
 
 ## 安全与不破坏原配置
 
@@ -174,7 +194,7 @@ evanone-connect/
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
 │  │  ├─ toolmgr/           一键安装/更新/卸载/启动模块（mod.rs 任务调度与命令、launch.rs 启动与重启、versions.rs 批量版本号与更新探测、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
-│  │  ├─ adapters/         mod.rs（38 卡片注册表/分组/探测） + 20 个客户端适配器
+│  │  ├─ adapters/         mod.rs（44 卡片注册表/分组/探测） + 多个客户端适配器（含 qwen_code.rs / iflow.rs / crush.rs 等）
 │  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
 │  └─ icons/
@@ -196,7 +216,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.4_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.4_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.5_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.5_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

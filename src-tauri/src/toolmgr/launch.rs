@@ -131,7 +131,8 @@ fn best_exe_in_dir(dir: &Path, prefer: &[&str], avoid: &[&str]) -> Option<PathBu
 fn desktop_keywords(target_id: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match target_id {
         "codex_plus" => (&["codex-plus-plus", "codexplusplus", "codex"], &[]),
-        "dsh_desktop" => (&["dsh next", "dsh-next", "dsh"], &[]),
+        "dsh_next" => (&["dsh next", "dsh-next"], &[]),
+        "dsh_desktop" => (&["dsh desktop", "dsh-desktop"], &["next"]),
         "workbuddy" => (&["workbuddy"], &[]),
         "codebuddy_desktop" => (&["codebuddy"], &["cli"]),
         "kimi_desktop" => (&["kimi code", "kimicode", "kimi"], &[]),
@@ -141,6 +142,7 @@ fn desktop_keywords(target_id: &str) -> (&'static [&'static str], &'static [&'st
         "qoder_cn_desktop" => (&["qoder cn", "qodercn", "qoder_cn"], &[]),
         "opencode_desktop" => (&["opencode-desktop", "opencode"], &["cli"]),
         "ccswitch" => (&["cc-switch", "ccswitch"], &[]),
+        "grok_bot" => (&["grok bot", "grok-bot", "grok"], &["build", "update"]),
         _ => (&[], &[]),
     }
 }
@@ -766,10 +768,10 @@ mod tests {
                 other => panic!("unexpected codex_plus spec: {:?}", other),
             }
         }
-        if targets.iter().any(|t| t.id == "dsh_desktop" && t.installed) {
-            match build_spec(&home, &data_dir, targets.iter().find(|t| t.id == "dsh_desktop").unwrap()).unwrap() {
+        if targets.iter().any(|t| t.id == "dsh_next" && t.installed) {
+            match build_spec(&home, &data_dir, targets.iter().find(|t| t.id == "dsh_next").unwrap()).unwrap() {
                 LaunchSpec::DesktopExe { exe, .. } => assert_eq!(exe.file_name().unwrap().to_string_lossy().to_ascii_lowercase(), "dsh next.exe"),
-                other => panic!("unexpected dsh_desktop spec: {:?}", other),
+                other => panic!("unexpected dsh_next spec: {:?}", other),
             }
         }
     }

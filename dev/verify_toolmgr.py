@@ -135,9 +135,9 @@ def main():
                 };
             })()""")
             print("groups:", g)
-            ok(g["count"] == 38 and g["sumCards"] == 38 and g["pairKeys"] == 38, f"38 unique cards: {g}")
+            ok(g["count"] == 44 and g["sumCards"] == 44 and g["pairKeys"] == 44, f"44 unique cards: {g}")
             ok(g["groupCount"] == 12 and g["lastGroup"] == "opensource" and g["optionCount"] == 13, f"group ordering/select: {g}")
-            ok(g["aliVis"] == 4 and g["aliGroupsVisible"] == 1 and g["aliSelected"], f"group filter/select-all: {g}")
+            ok(g["aliVis"] == 6 and g["aliGroupsVisible"] == 1 and g["aliSelected"], f"group filter/select-all: {g}")
             ok(g["qoderVis"] == 4 and "国际" in g["qoderBadges"][0] and "国内" in g["qoderBadges"][1], f"qoder badges/search: {g}")
 
             m = evj(p, """(function(){
@@ -209,8 +209,8 @@ def main():
             })()""")
             print("v08 card meta:", v08_meta)
             ok(not v08_meta["mismatches"], f"v08 card meta mismatches: {v08_meta['mismatches']}")
-            ok(v08_meta["gcounts"] == {"anthropic": 3, "openai": 4, "google": 4, "moonshot": 3, "tencent": 6, "alibaba": 4, "deepseek": 2, "minimax": 1, "zai": 1, "xai": 1, "github": 1, "opensource": 8}, f"group counts: {v08_meta['gcounts']}")
-            ok(v08_meta["visCards"] == 6, f"VS Code search should match 6 plugin cards: {v08_meta['visCards']}")
+            ok(v08_meta["gcounts"] == {"anthropic": 3, "openai": 4, "google": 4, "moonshot": 3, "tencent": 6, "alibaba": 6, "deepseek": 3, "minimax": 1, "zai": 1, "xai": 2, "github": 1, "opensource": 10}, f"group counts: {v08_meta['gcounts']}")
+            ok(v08_meta["visCards"] == 7, f"VS Code search should match 7 plugin cards: {v08_meta['visCards']}")
 
             # v0.8.2 新增 Codex++ 与 DSH NEXT 桌面版卡片：元数据、分组归属、共享配置提示与单版本弹窗
             v082 = evj(p, """(async function(){
@@ -380,6 +380,168 @@ def main():
             })()""")
             print("codebuddy_vs preview:", prev_keyless)
             ok(prev_keyless["open"] and prev_keyless["hasWarn"] and "0 处" in prev_keyless["sub"], f"codebuddy_vs preview mismatch: {prev_keyless}")
+
+            # Grok Bot 桌面版卡（第 39 张卡，xAI 组，仅官方账号、NSIS 桌面安装/卸载/启动/版本）
+            gb = evj(p, """(async function(){
+                window.__mockSetCardInstalled('grok_bot', false);
+                renderTargets();
+                const card0 = document.querySelector('#targets .target[data-id="grok_bot"]');
+                const meta = targets.find(x => x.id === 'grok_bot');
+                const st0 = card0.querySelector('.t-status').textContent.trim();
+                const l0 = card0.querySelector('.t-launch');
+                window.__mockSetCardInstalled('grok_bot', true);
+                renderTargets();
+                await refreshTargetVersions(false);
+                const card = document.querySelector('#targets .target[data-id="grok_bot"]');
+                const st1 = card.querySelector('.t-status').textContent.trim();
+                const verCur = (card.querySelector('.t-ver-cur') || {}).textContent || '';
+                const verNew = (card.querySelector('.t-ver-new') || {}).textContent || '';
+                const lBtn = card.querySelector('.t-launch'), rBtn = card.querySelector('.t-restart');
+
+                // 批量勾选跳过、手动可勾选
+                selected.clear();
+                document.getElementById('selectInstalled').click();
+                const inSelAll = selected.has('grok_bot');
+                const grp = card.closest('.t-group');
+                grp.querySelector('.g-sel-all').click();
+                const inGrpAll = selected.has('grok_bot');
+                card.click();
+                const manualSel = selected.has('grok_bot');
+                card.click();
+
+                // 铅笔编辑拦截
+                document.querySelector('#targets .target[data-id="grok_bot"] .t-edit').click();
+                await new Promise(r => setTimeout(r, 60));
+                const editOpened = !document.getElementById('overlay').hidden;
+
+                // 导入预览安全跳过
+                selected = new Set(['grok_bot']);
+                renderTargets();
+                document.getElementById('previewBtn').click();
+                await new Promise(r => setTimeout(r, 450));
+                const prevTxt = document.getElementById('modalBody').textContent;
+                const prevSub = document.getElementById('modalSub').textContent;
+                closeModal();
+                selected.clear();
+
+                // 安装弹窗：支持自定义目录，底部提示仅官方账号
+                await openInstallModal('grok_bot', 'install');
+                await new Promise(r => setTimeout(r, 120));
+                const imFoot = document.getElementById('modalFoot').textContent;
+                const imDirInput = !!document.getElementById('imDirInput');
+                const imTitle = document.getElementById('modalTitle').textContent;
+                closeModal();
+
+                // 卸载弹窗提示云端数据不受影响
+                openUninstallModal('grok_bot');
+                const unTxt = document.getElementById('modalBody').textContent;
+                closeModal();
+
+                // 截图前重新装回已安装展示状态
+                renderTargets();
+                return { group: meta.group, kind: meta.kind, appId: meta.app_id, eid: meta.edition_id, badge: meta.badge, pathHint: meta.path_hint, st0, l0null: !l0, st1, verCur, verNew, lDis: lBtn.disabled, rDis: rBtn.disabled, inSelAll, inGrpAll, manualSel, editOpened, prevOk: prevTxt.includes('官方账号') && prevSub.includes('0 处'), imFoot, imDirInput, imTitle, unTxt };
+            })()""")
+            print("grok_bot card:", gb)
+            ok(gb["group"] == "xai" and gb["kind"] == "desktop" and gb["appId"] == "grok_bot" and gb["eid"] == "desktop" and "仅账号" in gb["badge"], f"grok_bot metadata wrong: {gb}")
+            ok(gb["st0"] == "未安装 · 仅官方账号" and gb["l0null"] and gb["st1"] == "已安装 · 登录账号使用" and not gb["lDis"] and not gb["rDis"], f"grok_bot status / launch buttons wrong: {gb}")
+            ok(gb["verCur"] == "v1.12.0" and "1.15.1" in gb["verNew"], f"grok_bot version/update badge wrong: {gb}")
+            ok(not gb["inSelAll"] and not gb["inGrpAll"] and gb["manualSel"] and not gb["editOpened"], f"grok_bot selection/editor guard failed: {gb}")
+            ok(gb["prevOk"], f"grok_bot preview skip failed: {gb}")
+            ok("仅支持官方账号登录" in gb["imFoot"] and gb["imDirInput"] and "Grok Bot" in gb["imTitle"], f"grok_bot install modal wrong: {gb}")
+            ok("云端 Bot" in gb["unTxt"], f"grok_bot uninstall modal note wrong: {gb['unTxt']}")
+
+            # v0.8.5 DSH 三卡拆分（CLI / NEXT / 原版 Desktop）与新增 Qwen Code、iFlow、Crush 卡片验证
+            dsh_new = evj(p, """(async function(){
+                window.__mockSetCardInstalled('dsh', false);
+                window.__mockSetCardInstalled('dsh_desktop', false);
+                window.__mockSetCardInstalled('dsh_next', true);
+                window.__mockVerOverride = Object.assign(window.__mockVerOverride || {}, {
+                  dsh_next: { local_version: '2.0.29-next', latest_version: '2.0.29-next', update_available: false }
+                });
+                renderTargets();
+                await refreshTargetVersions(false);
+
+                const metaOf = id => { const t = targets.find(x => x.id === id); return t ? [t.group, t.kind, t.app_id, t.edition_id] : null; };
+                const cardNext = document.querySelector('#targets .target[data-id="dsh_next"]');
+                const cardDesk = document.querySelector('#targets .target[data-id="dsh_desktop"]');
+                const verNext = (cardNext.querySelector('.t-ver-cur') || {}).textContent || '';
+                const nextSt = cardNext.querySelector('.t-status').textContent.trim();
+                const deskSt = cardDesk.querySelector('.t-status').textContent.trim();
+
+                const modals = {};
+                for (const id of ['dsh_next', 'dsh_desktop', 'dsh', 'qwen_code', 'qwen_code_vscode', 'iflow', 'crush']) {
+                    await openInstallModal(id, 'install');
+                    const inp = document.getElementById('imDirInput');
+                    modals[id] = {
+                        rows: document.querySelectorAll('.im-ed-row').length,
+                        eid: (document.querySelector('.im-ed-row') || { dataset: {} }).dataset.eid,
+                        dir: inp ? inp.value : null
+                    };
+                    closeModal();
+                    await new Promise(r => setTimeout(r, 50));
+                }
+
+                // 截图前展示 DeepSeek 三张独立卡片
+                targetGroupFilter = 'deepseek'; targetFilter = 'all';
+                const sel = document.getElementById('targetGroupFilter'); if (sel) sel.value = 'deepseek';
+                document.getElementById('targetSearch').value = '';
+                applyTargetFilter();
+                document.querySelector('#targets .target[data-id="dsh_next"]').scrollIntoView({block:'center'});
+                window.__dshTestSnapshot = { metaOf, verNext, nextSt, deskSt, modals };
+
+                // 新增 CLI 卡片铅笔编辑不被拦截（非 keyless）
+                document.querySelector('#targets .target[data-id="qwen_code"] .t-edit').click();
+                await new Promise(r => setTimeout(r, 250));
+                const qwenDraftFiles = !document.getElementById('overlay').hidden && (document.getElementById('modalBody').textContent || '').length > 30;
+                closeModal();
+
+                return {
+                    dshNextMeta: metaOf('dsh_next'), dshDeskMeta: metaOf('dsh_desktop'), dshCliMeta: metaOf('dsh'),
+                    qwenMeta: metaOf('qwen_code'), qwenVsMeta: metaOf('qwen_code_vscode'),
+                    iflowMeta: metaOf('iflow'), crushMeta: metaOf('crush'),
+                    verNext, nextSt, deskSt, modals, qwenDraftFiles
+                };
+            })()""")
+            print("v0.8.5 dsh split & new clis:", dsh_new)
+            ok(dsh_new["dshNextMeta"] == ["deepseek", "desktop", "dsh", "next"] and dsh_new["dshDeskMeta"] == ["deepseek", "desktop", "dsh", "desktop"] and dsh_new["dshCliMeta"] == ["deepseek", "cli", "dsh", "cli"], f"dsh 3-card meta wrong: {dsh_new}")
+            ok(dsh_new["qwenMeta"] == ["alibaba", "cli", "qwen_code", "cli"] and dsh_new["qwenVsMeta"] == ["alibaba", "plugin", "qwen_code", "vscode_ext"] and dsh_new["iflowMeta"] == ["opensource", "cli", "iflow", "cli"] and dsh_new["crushMeta"] == ["opensource", "cli", "crush", "cli"], f"new cli card meta wrong: {dsh_new}")
+            ok("2.0.29-next" in dsh_new["verNext"] and dsh_new["nextSt"].startswith("已安装") and dsh_new["deskSt"].startswith("未安装"), f"dsh_next/dsh_desktop detection must be isolated: {dsh_new}")
+            m = dsh_new["modals"]
+            ok(m["dsh_next"]["rows"] == 1 and m["dsh_next"]["eid"] == "next" and "DSH NEXT" in (m["dsh_next"]["dir"] or ""), f"dsh_next install modal wrong: {m['dsh_next']}")
+            ok(m["dsh_desktop"]["rows"] == 1 and m["dsh_desktop"]["eid"] == "desktop" and "DSH NEXT" not in (m["dsh_desktop"]["dir"] or "") and "DSH Desktop" in (m["dsh_desktop"]["dir"] or ""), f"dsh_desktop install modal wrong: {m['dsh_desktop']}")
+            ok(m["qwen_code"]["eid"] == "cli" and m["qwen_code_vscode"]["eid"] == "vscode_ext" and m["qwen_code_vscode"]["dir"] is None, f"qwen install modals wrong: {m}")
+            ok(m["iflow"]["eid"] == "cli" and m["crush"]["eid"] == "cli", f"iflow/crush install modals wrong: {m}")
+            ok(dsh_new["qwenDraftFiles"], f"qwen_code pencil editor should open draft: {dsh_new['qwenDraftFiles']}")
+
+            time.sleep(0.2)
+            shot(p, "shot-dsh-split-v085.png")
+            evj(p, """(function(){
+                window.__mockSetCardInstalled('dsh_next', false);
+                window.__mockVerOverride = {};
+                targetGroupFilter = 'all'; targetFilter = 'all';
+                const sel = document.getElementById('targetGroupFilter'); if (sel) sel.value = 'all';
+                applyTargetFilter(); renderTargets();
+            })()""")
+
+            # 截图：xAI 分组下的 Grok Bot 桌面版卡片
+            evj(p, """(function(){
+                targetGroupFilter = 'xai'; targetFilter = 'all';
+                const sel = document.getElementById('targetGroupFilter'); if (sel) sel.value = 'xai';
+                document.getElementById('targetSearch').value = '';
+                applyTargetFilter();
+                document.querySelector('#targets .target[data-id="grok_bot"]').scrollIntoView({block:'center'});
+            })()""")
+            time.sleep(0.2)
+            shot(p, "shot-grok-bot-card-v085.png")
+            evj(p, """(function(){
+                targetGroupFilter = 'all';
+                document.getElementById('targetGroupFilter').value = 'all';
+                applyTargetFilter();
+                window.__mockSetCardInstalled('grok_bot', false);
+                targetVersions.delete('grok_bot');
+                selected.clear();
+                renderTargets();
+            })()""")
 
             # 打开本地路径 + 不改动勾选
             op = evj(p, """(async function(){

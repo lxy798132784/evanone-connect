@@ -450,7 +450,7 @@ pub fn start_task_with_opts(
                             || matches!(ed.method,
                                 MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop
                                 | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip | MethodKind::OpenCodeDesktop
-                                | MethodKind::QoderCnInno | MethodKind::CodexPlusSetup | MethodKind::DshDesktopSetup
+                                | MethodKind::QoderCnInno | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup
                                 | MethodKind::VsCodeExt { .. } | MethodKind::VsExt { .. }))
                     {
                         after_ver = loc.version;
@@ -735,7 +735,7 @@ mod tests {
             let eds = editions_for(id);
             assert!(!eds.is_empty(), "app {id} must have at least one edition");
         }
-        assert_eq!(APP_IDS.len(), 21);
+        assert_eq!(APP_IDS.len(), 25);
     }
 
     #[test]

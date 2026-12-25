@@ -491,6 +491,9 @@ pub fn build_override(home: &Path, id: &str, ctx: &Ctx, ov: &TargetOverride) -> 
     if id == "codebuddy_vs" {
         return super::codebuddy_vs_noop();
     }
+    if id == "grok_bot" {
+        return super::grok_bot_noop();
+    }
     let name = name_for(id);
     if id == super::ccswitch::ID {
         let db = if ov.db_path.trim().is_empty() {
@@ -656,13 +659,16 @@ fn fallback_rules(home: &Path, id: &str, ctx: &Ctx) -> Vec<TargetFileRule> {
         "pi" | "omp_models" => vec![fb("~/.pi/agent/models.json".into(), format!("{{\"providers\":{{\"evanone\":{provider_json}}}}}").as_str(), true)],
         "workbuddy" => vec![fb("~/.workbuddy/models.json".into(), "{\"models\":[]}", false)],
         "codebuddy" | "codebuddy_desktop" | "codebuddy_vscode" | "codebuddy_native" => vec![fb("~/.codebuddy/models.json".into(), "{\"models\":[]}", false)],
-        "codebuddy_vs" => vec![],
+        "codebuddy_vs" | "grok_bot" => vec![],
         "openclaw" => vec![fb("~/.openclaw/openclaw.json".into(), &json!({"models":{"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}","api":"openai-completions"}}}}).to_string(), true)],
         "qoder" | "qoder_desktop" => vec![fb("~/.qoder/settings.json".into(), &json!({"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}).to_string(), true)],
         "qoder_cn" | "qoder_cn_desktop" => vec![fb("~/.qoder-cn/settings.json".into(), &json!({"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}).to_string(), true)],
         "zcode" => vec![fb("~/.zcode/v2/provider_config.json".into(), &json!({"schemaVersion":1,"providerConfigRules":{"providerRules":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}}).to_string(), true)],
         "agy" | "agy_desktop" => vec![fb("~/.gemini/config/config.json".into(), &json!({"gateway":{"enabled":true,"url":ctx.base_anthropic}}).to_string(), true)],
         "copilot_cli" => vec![fb("~/.copilot/providers.json".into(), &json!({"providers":{"evanone":{"type":"openai","base_url":ctx.base_openai,"api_key":"{{key}}"}}}).to_string(), true)],
+        "qwen_code" | "qwen_code_vscode" => vec![fb("~/.qwen/settings.json".into(), &json!({"modelProviders":{"openai":[{"id":"gpt-4o","baseUrl":ctx.base_openai,"envKey":"EVANONE_CONNECT_API_KEY"}]},"env":{"EVANONE_CONNECT_API_KEY":"{{key}}"},"security":{"auth":{"selectedType":"openai"}}}).to_string(), true)],
+        "iflow" => vec![fb("~/.iflow/settings.json".into(), &json!({"selectedAuthType":"openai-compatible","apiKey":"{{key}}","baseUrl":ctx.base_openai,"modelName":"gpt-4o"}).to_string(), true)],
+        "crush" => vec![fb("~/.config/crush/crush.json".into(), &json!({"providers":{"evanone":{"type":"openai-compat","base_url":ctx.base_openai,"api_key":"{{key}}","models":[{"id":"gpt-4o","name":"gpt-4o"}]}}}).to_string(), true)],
         "claude_desktop" => vec![fb("~/AppData/Local/Claude-3p/custom-evanone.json".into(), &provider_json, true)],
         _ => vec![fb(home.join("evanone-custom.json").display().to_string(), &provider_json, true)],
     }
@@ -670,6 +676,17 @@ fn fallback_rules(home: &Path, id: &str, ctx: &Ctx) -> Vec<TargetFileRule> {
 
 pub fn draft_for(home: &Path, id: &str, ctx: &Ctx) -> TargetDraft {
     let name = name_for(id);
+    if id == "grok_bot" {
+        return TargetDraft {
+            id: id.into(),
+            name,
+            files: vec![],
+            db_path: String::new(),
+            is_ccswitch: false,
+            warnings: vec!["Grok Bot 仅支持官方账号登录（凭据存于云端 Vault / Secrets），不支持写入本地第三方 Key / Base URL。".into()],
+            note: Some("Grok Bot 没有本地第三方 Key 配置文件，因此不提供可写的 JSON 规则；本工具可正常为它安装、更新、卸载与启动/重启。".into()),
+        };
+    }
     if id == "codebuddy_vs" {
         return TargetDraft {
             id: id.into(),

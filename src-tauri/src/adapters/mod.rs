@@ -5,11 +5,13 @@ pub mod claude_desktop;
 pub mod codebuddy;
 pub mod codex;
 pub mod copilot_cli;
+pub mod crush;
 pub mod custom;
 pub mod dsh;
 pub mod gemini_cli;
 pub mod grok_build;
 pub mod hermes;
+pub mod iflow;
 pub mod kimi;
 pub mod mcode;
 pub mod models_json;
@@ -18,6 +20,7 @@ pub mod openclaw;
 pub mod opencode;
 pub mod pi;
 pub mod qoder;
+pub mod qwen_code;
 pub mod workbuddy;
 pub mod zcode;
 
@@ -150,6 +153,9 @@ pub fn build(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
         // 纯官方账号插件：无论是否启用自定义写入规则，都不写任何本地配置文件
         return codebuddy_vs_noop();
     }
+    if id == "grok_bot" {
+        return grok_bot_noop();
+    }
     if let Some(ov) = ctx.target_overrides.get(id) {
         if ov.enabled {
             return custom::build_override(home, id, ctx, ov);
@@ -181,9 +187,27 @@ pub fn codebuddy_vs_noop() -> AdapterOutput {
     }
 }
 
+pub fn grok_bot_noop() -> AdapterOutput {
+    AdapterOutput {
+        plan: TargetPlan {
+            id: "grok_bot".into(),
+            name: "Grok Bot 桌面版".into(),
+            ok: true,
+            error: None,
+            files: vec![],
+            warnings: vec![
+                "能力差异：Grok Bot 是运行在云端电脑上的 AI 队友应用，使用官方账号登录与云端 Vault/Secrets 管理凭据，不支持本地写入第三方 API Key / Base URL，本次已安全跳过配置写入（0 个文件被修改）。".into(),
+            ],
+            hint: Some("打开 Grok Bot 桌面版登录官方（Grok / xAI）账号后即可使用；若需接入自定义 OpenAI 兼容接口，请使用同组已有的 Grok Build CLI 卡片。".into()),
+        },
+        writes: vec![],
+    }
+}
+
 fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
     match id {
         "codebuddy_vs" => codebuddy_vs_noop(),
+        "grok_bot" => grok_bot_noop(),
         "codebuddy_vscode" | "codebuddy_native" => alias_out(codebuddy::build(home, ctx), id, &display_name(id)),
         "claude_code_vscode" => alias_out(claude::build(home, ctx), id, &display_name(id)),
         "codex_vscode" => alias_out(codex::build(home, ctx), id, &display_name(id)),
@@ -217,7 +241,10 @@ fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
         "qoder_desktop" => qoder::build_single(home, ctx, "qoder_desktop", "Qoder IDE 桌面版", "QODER_CONFIG_DIR", ".qoder", "完全退出并重启 Qoder IDE 后，在模型选择里选用刚写入的供应商模型。"),
         grok_build::ID => grok_build::build(home, ctx),
         dsh::ID => dsh::build(home, ctx),
-        "dsh_desktop" => alias_out(dsh::build(home, ctx), id, &display_name(id)),
+        "dsh_desktop" | "dsh_next" => alias_out(dsh::build(home, ctx), id, &display_name(id)),
+        "qwen_code" | "qwen_code_vscode" => alias_out(qwen_code::build(home, ctx), id, &display_name(id)),
+        "iflow" => iflow::build(home, ctx),
+        "crush" => crush::build(home, ctx),
         "agy" => agy::build(home, ctx),
         "agy_desktop" => alias_out(agy::build(home, ctx), id, "Antigravity 桌面版"),
         omp::ID => omp::build(home, ctx),
@@ -277,7 +304,7 @@ const fn m(
     Meta { id, name, desc, path_hint, group, group_name, group_order, kind, badge, app_id, edition_id, logo }
 }
 
-/// 38 个独立版本卡片：CLI / 桌面版 / VS Code 插件 / VS 插件 / 国际版 / 国内版各自成卡，各自配置与安装按钮。
+/// 44 个独立版本卡片：CLI / 桌面版 / VS Code 插件 / VS 插件 / 国际版 / 国内版各自成卡，各自配置与安装按钮。
 const CATALOG: &[Meta] = &[
     // Anthropic
     m(claude::ID, "Claude Code CLI", "写入 ~/.claude/settings.json 的 env（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 等）", "~/.claude/settings.json", "anthropic", "Anthropic", 1, "cli", "CLI", "claude_code", "cli", "claude_code.svg"),
@@ -305,19 +332,23 @@ const CATALOG: &[Meta] = &[
     m("codebuddy_vs", "CodeBuddy Visual Studio 插件", "仅支持 VS 2022（17.x）及插件内腾讯云官方账号登录；导入配置时安全跳过、不写 Key 文件", "%LOCALAPPDATA%\\Microsoft\\VisualStudio", "tencent", "腾讯（Tencent）", 5, "plugin", "VS 插件 · 仅账号", "codebuddy", "vs_ext", "codebuddy.svg"),
     m(workbuddy::ID, "WorkBuddy 桌面版", "写入 ~/.workbuddy/models.json：为每个启用的模型添加一条自定义模型", "~/.workbuddy/models.json", "tencent", "腾讯（Tencent）", 5, "desktop", "桌面版", "workbuddy", "desktop", "workbuddy.png"),
     // 阿里巴巴
-    m("qoder", "Qoder CLI 国际版", "只写国际版 ~/.qoder/settings.json 的 providers 与默认模型（不碰国内版目录）", "~/.qoder/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "cli", "CLI · 国际版", "qoder", "cli", "qoder.svg"),
-    m("qoder_cn", "Qoder CLI 国内版", "只写国内版 ~/.qoder-cn/settings.json 的 providers 与默认模型（与国际版隔离）", "~/.qoder-cn/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "cli", "CLI · 国内版", "qoder", "cli_cn", "qoder.svg"),
-    m("qoder_desktop", "Qoder IDE 桌面版", "写入 Qoder IDE 使用的 ~/.qoder/settings.json 供应商配置（独立于国内版卡片）", "~/.qoder/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "desktop", "桌面版", "qoder", "desktop", "qoder.svg"),
-    m("qoder_cn_desktop", "Qoder CN IDE 国内桌面版", "安装 Qoder CN IDE 国内桌面版并写 ~/.qoder-cn/settings.json（与国际版桌面版隔离）", "~/.qoder-cn/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "desktop", "桌面版 · 国内", "qoder", "desktop_cn", "qoder.svg"),
+    m("qoder", "Qoder CLI 国际版", "只写国际版 ~/.qoder/settings.json 的 providers 与默认模型（不碰国内版目录）", "~/.qoder/settings.json", "alibaba", "阿里巴巴", 6, "cli", "CLI · 国际版", "qoder", "cli", "qoder.svg"),
+    m("qoder_cn", "Qoder CLI 国内版", "只写国内版 ~/.qoder-cn/settings.json 的 providers 与默认模型（与国际版隔离）", "~/.qoder-cn/settings.json", "alibaba", "阿里巴巴", 6, "cli", "CLI · 国内版", "qoder", "cli_cn", "qoder.svg"),
+    m("qoder_desktop", "Qoder IDE 桌面版", "写入 Qoder IDE 使用的 ~/.qoder/settings.json 供应商配置（独立于国内版卡片）", "~/.qoder/settings.json", "alibaba", "阿里巴巴", 6, "desktop", "桌面版", "qoder", "desktop", "qoder.svg"),
+    m("qoder_cn_desktop", "Qoder CN IDE 国内桌面版", "安装 Qoder CN IDE 国内桌面版并写 ~/.qoder-cn/settings.json（与国际版桌面版隔离）", "~/.qoder-cn/settings.json", "alibaba", "阿里巴巴", 6, "desktop", "桌面版 · 国内", "qoder", "desktop_cn", "qoder.svg"),
+    m("qwen_code", "Qwen Code CLI", "通义千问官方命令行 qwen；写 ~/.qwen/settings.json 的 modelProviders.openai 裸数组与 env，支持第三方 OpenAI 接口", "~/.qwen/settings.json", "alibaba", "阿里巴巴", 6, "cli", "CLI · 通义千问", "qwen_code", "cli", "qwen.svg"),
+    m("qwen_code_vscode", "Qwen Code VS Code 插件", "安装官方 qwenlm.qwen-code-vscode-ide-companion 插件；与 Qwen Code CLI 共用 ~/.qwen/settings.json", "~/.qwen/settings.json", "alibaba", "阿里巴巴", 6, "plugin", "VS Code 插件 · 通义千问", "qwen_code", "vscode_ext", "qwen.svg"),
     // DeepSeek
-    m(dsh::ID, "DeepSeek Harness (DSH) CLI", "写入 ~/.dsh/.credentials.yaml 与各 profile 的 cordis.patch.yml（llm-pi-ai 供应商）；仅匹配命令行 dsh", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "cli", "CLI", "dsh", "cli", "dsh.svg"),
-    m("dsh_desktop", "DeepSeek Harness 桌面版 (DSH NEXT)", "DSH NEXT 桌面应用（官方桌面版，默认不注入 PATH 中的 dsh 命令）；与 CLI 共用 ~/.dsh 凭据与模型供应商配置", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "desktop", "桌面版 · DSH NEXT", "dsh", "desktop", "dsh.svg"),
+    m(dsh::ID, "DeepSeek Harness (DSH) CLI", "命令行版 dsh（npm @deepseek-ai/dsh）；写入 ~/.dsh/.credentials.yaml 与各 profile 的 cordis.patch.yml", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "cli", "CLI", "dsh", "cli", "dsh.svg"),
+    m("dsh_next", "DeepSeek Harness NEXT 桌面版", "DSH NEXT 新版桌面应用（官网 channel=next 渠道，GitHub 校验 SHA256）；与 CLI 共用 ~/.dsh 配置，注册表与原版桌面版独立识别", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "desktop", "桌面版 · NEXT", "dsh", "next", "dsh.svg"),
+    m("dsh_desktop", "DeepSeek Harness Desktop 桌面版", "原版 DSH Desktop 桌面应用（官网稳定渠道，区别于 NEXT 新版）；与 CLI / NEXT 共用 ~/.dsh 配置", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "desktop", "桌面版 · 原版", "dsh", "desktop", "dsh.svg"),
     // MiniMax
     m(mcode::ID, "MiniMax MCode CLI", "写入 ~/.minimax/config.yaml 的 custom_provider", "~/.minimax/config.yaml", "minimax", "MiniMax", 8, "cli", "CLI", "mcode", "cli", "mcode.svg"),
     // 智谱
     m(zcode::ID, "ZCode 桌面版", "写入 ~/.zcode/v2/provider_config.json 的个人供应商层", "~/.zcode/v2/provider_config.json", "zai", "智谱（Z.ai）", 9, "desktop", "桌面版", "zcode", "desktop", "zcode.png"),
     // xAI
     m(grok_build::ID, "Grok Build CLI", "写入 ~/.grok/config.toml 的默认模型与 [model] 定义", "~/.grok/config.toml", "xai", "xAI", 10, "cli", "CLI", "grok_build", "cli", "grok_build.svg"),
+    m("grok_bot", "Grok Bot 桌面版", "云端电脑上的 AI 队友应用（Grok Bot 官方客户端）；仅支持官方账号登录，导入时安全跳过、不写 Key 文件", "%LOCALAPPDATA%\\Programs\\Grok Bot", "xai", "xAI", 10, "desktop", "桌面版 · 仅账号", "grok_bot", "desktop", "grok_build.svg"),
     // GitHub
     m(copilot_cli::ID, "GitHub Copilot CLI", "写入 ~/.copilot/providers.json 的自定义 BYOK 模型供应商", "~/.copilot/providers.json", "github", "GitHub", 11, "cli", "CLI", "copilot_cli", "cli", "copilot_cli.svg"),
     // 开源组
@@ -329,6 +360,8 @@ const CATALOG: &[Meta] = &[
     m(omp::ID, "OMP (Oh My Pi) CLI", "写入 ~/.omp/agent/models.yml 的 providers 配置（开源）", "~/.omp/agent/models.yml", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "omp", "cli", "omp.svg"),
     m(hermes::ID, "Hermes Agent CLI", "写入 %LOCALAPPDATA%\\hermes\\config.yaml 的 custom_providers（NousResearch 开源）", "%LOCALAPPDATA%\\hermes\\config.yaml", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "hermes", "cli", "hermes.png"),
     m(ccswitch::ID, "CC Switch 桌面版", "把供应商写入 CC Switch 的 providers 表（Claude 与 Codex 两组，开源）", "~/.cc-switch/cc-switch.db", "opensource", "开源组（社区开源项目）", 99, "desktop", "桌面版 · 开源", "ccswitch", "desktop", "ccswitch.png"),
+    m("iflow", "iFlow CLI（心流）", "心流官方终端编程助手（@iflow-ai/iflow-cli）；写 ~/.iflow/settings.json 的 openai-compatible 认证与模型（开源）", "~/.iflow/settings.json", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "iflow", "cli", "iflow.svg"),
+    m("crush", "Crush CLI", "Charm 开源终端 AI 编程 Agent（@charmland/crush）；写 ~/.config/crush/crush.json 的 openai-compat 供应商与默认模型", "~/.config/crush/crush.json", "opensource", "开源组（社区开源项目）", 99, "cli", "CLI · 开源", "crush", "cli", "crush.svg"),
 ];
 
 pub fn display_name(id: &str) -> String {
@@ -504,13 +537,14 @@ fn state_for_card(m: &Meta, home: &Path, env: &Env, reg_apps: &[crate::toolmgr::
                 || env.start_menu.iter().any(|n| n == "codex.lnk" || n == "chatgpt.lnk");
             (ok, String::new())
         }
+        "grok_bot" => desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new())),
         "workbuddy" | "codebuddy_desktop" | "kimi_desktop" | "zcode" | "agy_desktop" => {
             desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new()))
         }
         "qoder_desktop" | "qoder_cn_desktop" => {
             desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new()))
         }
-        "codex_plus" | "dsh_desktop" => {
+        "codex_plus" | "dsh_next" | "dsh_desktop" => {
             desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new()))
         }
         "opencode_desktop" => {
@@ -525,7 +559,7 @@ fn state_for_card(m: &Meta, home: &Path, env: &Env, reg_apps: &[crate::toolmgr::
             }
             (false, String::new())
         }
-        "codebuddy_vscode" | "claude_code_vscode" | "codex_vscode" | "gemini_cli_vscode" | "kimi_vscode" | "opencode_vscode" => {
+        "codebuddy_vscode" | "claude_code_vscode" | "codex_vscode" | "gemini_cli_vscode" | "kimi_vscode" | "opencode_vscode" | "qwen_code_vscode" => {
             if let Some(ed) = crate::toolmgr::plans::find_edition(m.app_id, m.edition_id) {
                 if let crate::toolmgr::plans::MethodKind::VsCodeExt { ext_id } = ed.method {
                     return crate::toolmgr::plugins::find_vscode_ext_local(home, ext_id)
@@ -582,6 +616,9 @@ fn state_for_card(m: &Meta, home: &Path, env: &Env, reg_apps: &[crate::toolmgr::
         "pi" => cli_state(m, home, &["pi"], &[], &rec_dirs),
         "grok_build" => cli_state(m, home, &["grok"], &[], &rec_dirs),
         "dsh" => cli_state(m, home, &["dsh"], &[], &rec_dirs),
+        "qwen_code" => cli_state(m, home, &["qwen"], &[], &rec_dirs),
+        "iflow" => cli_state(m, home, &["iflow"], &[], &rec_dirs),
+        "crush" => cli_state(m, home, &["crush"], &[], &rec_dirs),
         "copilot_cli" => cli_state(m, home, &["copilot"], &[], &rec_dirs),
         _ => cli_state(m, home, &[], &[], &rec_dirs),
     }

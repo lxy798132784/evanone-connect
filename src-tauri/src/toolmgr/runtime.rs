@@ -134,6 +134,23 @@ pub fn http_agent() -> Result<ureq::Agent, String> {
     Ok(b.build())
 }
 
+/// 不跟随 302 跳转的 HTTP 客户端：用于只读取下载接口 Location 而避免直接拉取大安装包。
+pub fn http_agent_no_redirect() -> Result<ureq::Agent, String> {
+    let tls = native_tls::TlsConnector::new().map_err(|e| format!("初始化系统 TLS 失败：{e}"))?;
+    let mut b = ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(tls))
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .redirects(0)
+        .user_agent("EvanoneConnect/0.8");
+    if let Some(p) = system_proxy_url() {
+        if let Ok(proxy) = ureq::Proxy::new(&p) {
+            b = b.proxy(proxy);
+        }
+    }
+    Ok(b.build())
+}
+
 /// 供拉取供应商模型列表等 API JSON 请求使用：带系统代理与常规超时。
 pub fn json_http_agent() -> Result<ureq::Agent, String> {
     let tls = native_tls::TlsConnector::new().map_err(|e| format!("初始化系统 TLS 失败：{e}"))?;

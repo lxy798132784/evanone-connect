@@ -1,5 +1,5 @@
 """生成自包含的界面预览页（模拟 Tauri 后端），用于无头浏览器截图检查 UI。
-直接从后端 CATALOG 与 presets.rs 解析 38 张卡片与 20 套供应商模板，保证 mock 与真实数据一致。
+直接从后端 CATALOG 与 presets.rs 解析 44 张卡片与 20 套供应商模板，保证 mock 与真实数据一致。
 用法：python dev/gen_preview.py  → 产出 dev/preview-*.html
 """
 import base64
@@ -122,7 +122,7 @@ def load_catalog():
             "kind": kind, "badge": badge, "app_id": app_id, "edition_id": edition_id,
             "logo": logo, "install_dir": install_dir,
         })
-    assert len(out) == 38, len(out)
+    assert len(out) == 44, len(out)
     return out
 
 
@@ -200,12 +200,20 @@ EDITION_SPECS = {
         e("desktop_cn", "Qoder CN IDE 国内桌面版", "desktop", "官方 Inno 安装包（国内站）", True, PROG + "Qoder CN IDE", True, "Qoder CN IDE 国内桌面版，与国际版互不影响。"),
     ],
     "dsh": [
-        e("cli", "DeepSeek DSH CLI", "cli", "官方 npm 包", True, PROG + "DSH CLI", False, "通过 npm 安装。"),
-        e("desktop", "DSH NEXT 桌面版", "desktop", "GitHub 官方 NSIS 安装包", True, PROG + "DSH NEXT", True, "DSH NEXT 桌面应用（安装包约 360 MB），NSIS 静默安装并校验 SHA256，与 CLI 共用 ~/.dsh 配置。"),
+        e("cli", "DeepSeek DSH CLI", "cli", "官方 npm 包", True, PROG + "DSH CLI", False, "通过 npm 安装（命令行 dsh）。"),
+        e("next", "DSH NEXT 桌面版", "desktop", "官网 NEXT 渠道 NSIS 安装包", True, PROG + "DSH NEXT", True, "DSH NEXT 新版桌面应用（官网 channel=next 渠道解析最新版并校验 GitHub SHA256，约 360 MB），与 CLI 共用 ~/.dsh 配置。"),
+        e("desktop", "DSH Desktop 桌面版（原版）", "desktop", "官网原版渠道 NSIS 安装包", True, PROG + "DSH Desktop", True, "原版 DSH Desktop 桌面应用（官网默认稳定渠道，区别于 NEXT 新版），与 CLI / NEXT 共用 ~/.dsh 配置。"),
     ],
+    "qwen_code": [
+        e("cli", "Qwen Code CLI", "cli", "官方 npm 包", True, PROG + "Qwen Code CLI", False, "安装阿里通义千问官方 qwen 命令行（@qwen-code/qwen-code）。"),
+        e("vscode_ext", "Qwen Code Companion 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "安装官方 qwenlm.qwen-code-vscode-ide-companion 扩展，与 CLI 共用 ~/.qwen/settings.json。"),
+    ],
+    "iflow": [e("cli", "iFlow CLI（心流）", "cli", "官方 npm 包", True, PROG + "iFlow CLI", False, "安装心流官方 @iflow-ai/iflow-cli，写 ~/.iflow/settings.json 支持自定义 OpenAI 接口。")],
+    "crush": [e("cli", "Crush CLI", "cli", "官方 npm 包", True, PROG + "Crush CLI", False, "安装 Charm 开源 @charmland/crush，写 ~/.config/crush/crush.json。")],
     "mcode": [e("cli", "MiniMax MCode CLI", "cli", "官方安装脚本（自带运行时）", True, "C:\\Users\\19635\\.minimax-code", False, "官方脚本自动准备运行时并生成 mcode.cmd。")],
     "zcode": [e("desktop", "ZCode 桌面版", "desktop", "官方 NSIS 安装包", True, "C:\\Users\\19635\\AppData\\Local\\Programs\\ZCode", False, "从 Z.ai 官方安装页解析最新桌面安装包并静默安装。")],
     "grok_build": [e("cli", "Grok Build CLI", "cli", "官方 npm 包", True, PROG + "Grok Build CLI", False, "通过 npm 官方包安装。")],
+    "grok_bot": [e("desktop", "Grok Bot 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "Grok Bot", True, "Grok Bot AI 队友桌面应用（云端电脑运行，约 135MB），NSIS 静默安装并支持自定义目录；仅支持官方账号登录。")],
     "copilot_cli": [e("cli", "GitHub Copilot CLI", "cli", "官方 npm 包", True, PROG + "Copilot CLI", False, "通过 npm 安装到所选目录。")],
     "opencode": [
         e("cli", "OpenCode CLI", "cli", "官方二进制压缩包（免 Node）", True, "C:\\Users\\19635\\.opencode\\bin", False, "默认安装官方稳定 1.x 最新版。"),
@@ -247,7 +255,8 @@ const MOCK_VERSIONS = {
   "codebuddy/vs_ext": ["", "4.12.12419"],
   "codebuddy/cli_native": ["", "2.191.9"],
   "codex_plus/desktop": ["2.9.15", "2.9.19"],
-  "dsh/desktop": ["2.0.29-next", "2.0.29-next"]
+  "dsh/next": ["2.0.29-next", "2.0.29-next"],
+  "dsh/desktop": ["2.0.18", "2.0.18"]
 };
 const MOCK_VS_INSTANCES = [
   { instance_id: "2717fc54", display_name: "Visual Studio Enterprise 2022", version: "17.14.37906.3", install_path: "D:////Program Files////Microsoft Visual Studio////2022////Enterprise", compatible: true, note: "兼容：可安装本 Visual Studio 插件" },
@@ -371,6 +380,11 @@ function mockBuildPlans(targetIds, st) {
       const t = MOCK_TARGETS.find(x => x.id === id) || { name: id };
       return { id, name: t.name, ok: false, error: "目标配置文件不是合法 JSON（模拟第 12 行逗号错误），已拒绝写入保护原文件", files: [], warnings: [], hint: "" };
     }
+    if (id === "grok_bot") {
+      return { id, name: "Grok Bot 桌面版", ok: true, error: null, files: [],
+        warnings: ["能力差异：Grok Bot 是运行在云端电脑上的 AI 队友应用，使用官方账号登录与云端 Vault/Secrets 管理凭据，不支持本地写入第三方 API Key / Base URL，本次已安全跳过配置写入（0 个文件被修改）。"],
+        hint: "打开 Grok Bot 桌面版登录官方账号后即可使用；若需接入自定义接口请使用 Grok Build CLI 卡片。" };
+    }
     if (id === "codebuddy_vs") {
       return { id, name: "CodeBuddy Visual Studio 插件", ok: true, error: null, files: [],
         warnings: ["能力差异：CodeBuddy Visual Studio 插件仅支持腾讯云官方账号登录，不支持第三方 API Key / Base URL，本次已安全跳过配置写入（0 个文件被修改）。"],
@@ -416,6 +430,7 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
       claude_desktop: { local_version: "19.56994.1.0", latest_version: "19.39161.7", update_available: false },
       codebuddy_vs: { local_version: "", latest_version: "4.12.12419", update_available: false },
       codebuddy_vscode: { local_version: "2.1.19", latest_version: "2.1.19", update_available: false },
+      grok_bot: { local_version: "1.12.0", latest_version: "1.15.1", update_available: true },
     };
     const list = MOCK_TARGETS.map(c => {
       const base = sample[c.id] || { local_version: "1.0.0", latest_version: "1.0.0", update_available: false };

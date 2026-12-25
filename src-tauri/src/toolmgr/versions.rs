@@ -21,7 +21,7 @@ static LATEST_CACHE: LazyLock<Mutex<HashMap<(String, String), (String, u64)>>> =
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct TargetVersionInfo {
-    /// 目标应用卡片 id（38 张独立卡之一）
+    /// 目标应用卡片 id（44 张独立卡之一）
     pub id: String,
     pub installed: bool,
     pub local_version: String,
@@ -62,7 +62,7 @@ pub fn probe_target_versions_inner(home: &Path, data_dir: &Path, force_latest: b
     let records = load_records(data_dir);
     let mut items: Vec<ProbeItem> = Vec::with_capacity(cards.len());
     for c in cards {
-        // 仅探测支持 toolmgr 安装/版本查询的 38 张独立卡
+        // 仅探测支持 toolmgr 安装/版本查询的 44 张独立卡
         if c.app_id.is_empty() || find_edition(&c.app_id, &c.edition_id).is_none() {
             continue;
         }
@@ -217,6 +217,15 @@ mod tests {
         }
         println!("installed total: {}", out.iter().filter(|r| r.installed).count());
         assert!(out.iter().any(|r| r.installed && !r.local_version.is_empty()));
+    }
+
+    #[test]
+    #[ignore]
+    fn live_grok_bot_winget_latest_version() {
+        let ed = find_edition("grok_bot", "desktop").expect("grok_bot/desktop edition");
+        let v = fetch_latest_version(&dirs_home(), "grok_bot", &ed, false).expect("fetch ok").expect("some version");
+        println!("GrokBot latest from winget-pkgs = {v}");
+        assert!(v.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false));
     }
 
     fn dirs_home() -> PathBuf {

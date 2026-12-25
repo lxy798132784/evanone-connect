@@ -1120,6 +1120,67 @@ fn dsh_credentials_and_patch_merge_and_idempotent() {
 }
 
 #[test]
+fn qwen_iflow_crush_config_merge_and_idempotent() {
+    let home = tmp_home("newclis");
+
+    // 1) Qwen Code：裸数组 modelProviders.openai + env Key + selectedType + model.name；保留其他供应商与原有 openai 条目
+    let qp = home.join(".qwen").join("settings.json");
+    std::fs::create_dir_all(qp.parent().unwrap()).unwrap();
+    std::fs::write(&qp, r#"{"modelProviders":{"openai":[{"id":"mine","baseUrl":"https://other.test/v1","envKey":"MY_KEY"}]},"env":{"OTHER":"1"},"ui":{"theme":"dark"}}"#).unwrap();
+    let out = adapters::build(&home, "qwen_code", &ctx());
+    assert!(out.plan.ok);
+    let content = writes_of(&out, &qp).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    let arr = v["modelProviders"]["openai"].as_array().unwrap();
+    assert_eq!(arr.len(), 3, "keeps other openai entry and appends 2 ours");
+    assert_eq!(v["env"]["OTHER"], "1");
+    assert_eq!(v["env"]["EVANONE_CONNECT_API_KEY"], "sk-test-1234567890abcdef");
+    assert_eq!(v["security"]["auth"]["selectedType"], "openai");
+    assert_eq!(v["model"]["name"], "claude-sonnet-4-6");
+    assert_eq!(v["ui"]["theme"], "dark");
+    // 预览中的 changes 不泄露明文 Key
+    for f in &out.plan.files {
+        for ch in &f.changes {
+            assert!(!ch.after.contains("sk-test-1234567890abcdef") && !ch.before.contains("sk-test-1234567890abcdef"));
+        }
+    }
+    std::fs::write(&qp, &content).unwrap();
+    assert!(adapters::build(&home, "qwen_code", &ctx()).writes.is_empty(), "qwen second run should be no-op");
+    // 插件版卡片别名写同一文件但 plan.id 为自身卡片 id
+    let pv = adapters::build(&home, "qwen_code_vscode", &ctx());
+    assert!(pv.plan.ok && pv.plan.id == "qwen_code_vscode");
+
+    // 2) iFlow：openai-compatible 四字段
+    let ip = home.join(".iflow").join("settings.json");
+    std::fs::create_dir_all(ip.parent().unwrap()).unwrap();
+    let out = adapters::build(&home, "iflow", &ctx());
+    assert!(out.plan.ok);
+    let content = writes_of(&out, &ip).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["selectedAuthType"], "openai-compatible");
+    assert_eq!(v["apiKey"], "sk-test-1234567890abcdef");
+    assert_eq!(v["baseUrl"], "https://api.evanone.com/v1");
+    assert_eq!(v["modelName"], "claude-sonnet-4-6");
+    std::fs::write(&ip, &content).unwrap();
+    assert!(adapters::build(&home, "iflow", &ctx()).writes.is_empty(), "iflow second run should be no-op");
+
+    // 3) Crush：providers.evanone openai-compat + models.large/small
+    let cp = home.join(".config").join("crush").join("crush.json");
+    std::fs::create_dir_all(cp.parent().unwrap()).unwrap();
+    let out = adapters::build(&home, "crush", &ctx());
+    assert!(out.plan.ok);
+    let content = writes_of(&out, &cp).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(v["providers"]["evanone"]["type"], "openai-compat");
+    assert_eq!(v["providers"]["evanone"]["api_key"], "sk-test-1234567890abcdef");
+    assert_eq!(v["models"]["large"]["model"], "claude-sonnet-4-6");
+    assert_eq!(v["models"]["large"]["provider"], "evanone");
+    assert_eq!(v["models"]["small"]["model"], "claude-sonnet-4-6");
+    std::fs::write(&cp, &content).unwrap();
+    assert!(adapters::build(&home, "crush", &ctx()).writes.is_empty(), "crush second run should be no-op");
+}
+
+#[test]
 fn agy_gateway_merge_and_idempotent() {
     let home = tmp_home("agy");
     let p = home.join(".gemini").join("config").join("config.json");
@@ -1213,7 +1274,14 @@ fn copilot_cli_byok_merge_and_idempotent() {
 fn catalog_all_supported_and_buildable() {
     let home = tmp_home("catalog");
     let targets = adapters::detect_all(&home);
-    assert_eq!(targets.len(), 38, "38 independent edition cards expected");
+    assert_eq!(targets.len(), 44, "44 independent edition cards expected");
+    assert!(targets.iter().any(|t| t.id == "grok_bot" && t.app_id == "grok_bot" && t.edition_id == "desktop" && t.group == "xai"));
+    let gb_noop = adapters::build(&home, "grok_bot", &ctx());
+    assert!(gb_noop.plan.ok && gb_noop.plan.files.is_empty() && gb_noop.writes.is_empty());
+    assert!(crate::toolmgr::plans::desktop_reg_matches("grok_bot", "desktop", "Grok Bot", ""));
+    assert!(crate::toolmgr::plans::desktop_reg_matches("grok_bot", "desktop", "Grok Bot 1.15.1", ""));
+    assert!(!crate::toolmgr::plans::desktop_reg_matches("grok_bot", "desktop", "Grok Build", ""));
+    assert!(!crate::toolmgr::plans::desktop_reg_matches("grok_bot", "desktop", "Grok Build TUI", ""));
     assert!(crate::adapters::is_codex_msix_dir("OpenAI.ChatGPT_26.1218.0_x64__2p2nqsd0c76g0"));
     assert!(crate::adapters::is_codex_msix_dir("openai.codex_1.0_x64__abc"));
     assert!(!crate::adapters::is_codex_msix_dir("openai.chatgpt.primaryruntime_x64"));
@@ -1280,7 +1348,12 @@ fn catalog_all_supported_and_buildable() {
         ("opencode_desktop", "opencode", "desktop", "opensource", "desktop", ".config/opencode/opencode.json"),
         ("qoder_cn_desktop", "qoder", "desktop_cn", "alibaba", "desktop", ".qoder-cn/settings.json"),
         ("codex_plus", "codex_plus", "desktop", "openai", "desktop", ".codex/config.toml"),
+        ("dsh_next", "dsh", "next", "deepseek", "desktop", ".credentials.yaml"),
         ("dsh_desktop", "dsh", "desktop", "deepseek", "desktop", ".credentials.yaml"),
+        ("qwen_code", "qwen_code", "cli", "alibaba", "cli", ".qwen/settings.json"),
+        ("qwen_code_vscode", "qwen_code", "vscode_ext", "alibaba", "plugin", ".qwen/settings.json"),
+        ("iflow", "iflow", "cli", "opensource", "cli", ".iflow/settings.json"),
+        ("crush", "crush", "cli", "opensource", "cli", ".config/crush/crush.json"),
     ];
     for (tid, app_id, eid, group, kind, cfg_frag) in new_cards {
         let t = targets.iter().find(|x| x.id == *tid).unwrap_or_else(|| panic!("missing card {tid}"));
@@ -1499,8 +1572,12 @@ fn codex_plus_and_dsh_desktop_registry_matching() {
     assert!(!desktop_reg_matches("codex_plus", "desktop", "Codex CLI", "C://Codex//uninstall.exe"));
     assert!(!desktop_reg_matches("codex_plus", "desktop", "ChatGPT", "C://ChatGPT//uninstall.exe"));
 
-    assert!(desktop_reg_matches("dsh", "desktop", "DSH NEXT 2.0.29-next", r#""D:\DSH\DSH NEXT\Uninstall DSH NEXT.exe" /currentuser"#));
+    assert!(desktop_reg_matches("dsh", "next", "DSH NEXT 2.0.29-next", r#""D:\DSH\DSH NEXT\Uninstall DSH NEXT.exe" /currentuser"#));
+    assert!(!desktop_reg_matches("dsh", "desktop", "DSH NEXT 2.0.29-next", r#""D:\DSH\DSH NEXT\Uninstall DSH NEXT.exe" /currentuser"#));
+    assert!(desktop_reg_matches("dsh", "desktop", "DSH Desktop 2.0.18", r#""C:\DSH Desktop\Uninstall DSH Desktop.exe" /currentuser"#));
     assert!(desktop_reg_matches("dsh", "desktop", "DSH Desktop", "D://DSH//Uninstall.exe"));
+    assert!(!desktop_reg_matches("dsh", "next", "DSH Desktop 2.0.18", "D://DSH//Uninstall.exe"));
+    assert!(!desktop_reg_matches("dsh", "desktop", "DSH Desktop Beta 2.0.30", "D://DSH//Uninstall.exe"));
     assert!(!desktop_reg_matches("dsh", "desktop", "DeepSeek CLI", "D://DSH//cli//uninstall.exe"));
     assert!(!desktop_reg_matches("dsh", "cli", "DSH NEXT 2.0.29-next", "D://DSH//DSH NEXT//uninstall.exe"));
 
@@ -1509,9 +1586,26 @@ fn codex_plus_and_dsh_desktop_registry_matching() {
     assert!(matches!(dsh_desktop.method, MethodKind::DshDesktopSetup));
     assert!(dsh_desktop.supports_custom_dir);
     assert!(dsh_desktop.large_download);
+    let dsh_next = find_edition("dsh", "next").expect("dsh/next edition spec");
+    assert!(matches!(dsh_next.method, MethodKind::DshNextSetup));
+    assert!(dsh_next.supports_custom_dir);
     assert!(find_edition("dsh", "cli").is_some());
-    assert_eq!(editions_for("dsh").len(), 2);
-    assert!(default_dir_for(home, "dsh", &dsh_desktop).ends_with("DSH NEXT"));
+    assert_eq!(editions_for("dsh").len(), 3);
+    assert!(default_dir_for(home, "dsh", &dsh_desktop).ends_with("DSH Desktop"));
+    assert!(default_dir_for(home, "dsh", &dsh_next).ends_with("DSH NEXT"));
+
+    use crate::toolmgr::plans::parse_dsh_channel_location;
+    assert_eq!(
+        parse_dsh_channel_location("https://modelscope.cn/models/t4wefan/deepseek-harness-desktop/resolve/master/DSH-NEXT-2.0.29-next-x64-Setup.exe", true),
+        Some(("2.0.29-next".into(), "DSH-NEXT-2.0.29-next-x64-Setup.exe".into()))
+    );
+    assert_eq!(
+        parse_dsh_channel_location("https://modelscope.cn/models/t4wefan/deepseek-harness-desktop/resolve/master/DSH-Desktop-2.0.18-x64-Setup.exe?download=1", false),
+        Some(("2.0.18".into(), "DSH-Desktop-2.0.18-x64-Setup.exe".into()))
+    );
+    assert!(parse_dsh_channel_location("https://modelscope.cn/x/DSH-Desktop-2.0.18-x64-Setup.exe", true).is_none());
+    assert!(parse_dsh_channel_location("https://modelscope.cn/x/DSH-NEXT-2.0.29-next-x64-Setup.exe", false).is_none());
+    assert!(parse_dsh_channel_location("https://modelscope.cn/x/DSH-Desktop-2.0.30-beta.1-x64-Setup.exe", false).is_none());
 
     let cp = find_edition("codex_plus", "desktop").expect("codex_plus/desktop edition spec");
     assert!(matches!(cp.method, MethodKind::CodexPlusSetup));
@@ -1529,8 +1623,10 @@ fn real_codex_plus_and_dsh_desktop_detect_smoke() {
     }
     let cp = all.iter().find(|t| t.id == "codex_plus").unwrap();
     assert!(cp.installed && cp.install_dir.contains("Codex++"), "Codex++ should be detected on this machine: {cp:?}");
+    let dnext = all.iter().find(|t| t.id == "dsh_next").unwrap();
+    assert!(dnext.installed && dnext.install_dir.contains("DSH"), "DSH NEXT desktop should be detected on dsh_next card: {dnext:?}");
     let dd = all.iter().find(|t| t.id == "dsh_desktop").unwrap();
-    assert!(dd.installed && dd.install_dir.contains("DSH"), "DSH NEXT desktop should be detected on this machine: {dd:?}");
+    assert!(!dd.installed, "DSH regular desktop card should NOT match DSH NEXT: {dd:?}");
     let dcli = all.iter().find(|t| t.id == "dsh").unwrap();
     assert!(!dcli.installed, "DSH CLI must not be confused with DSH NEXT desktop when dsh not on PATH");
     // 旧误报不应回来：~/.gemini（Antigravity）、~/.copilot（IDE 插件目录）不算对应 CLI 已安装
@@ -1547,10 +1643,14 @@ fn real_github_nsis_release_fetch_smoke() {
     let cp_ver = fetch_latest_version(&home, "codex_plus", &cp_ed, false).expect("codex plus latest version query").unwrap();
     println!("CodexPlusPlus latest version: {cp_ver}");
     assert!(!cp_ver.is_empty() && cp_ver.chars().next().unwrap().is_ascii_digit());
+    let dnext_ed = find_edition("dsh", "next").unwrap();
+    let dnext_ver = fetch_latest_version(&home, "dsh", &dnext_ed, false).expect("dsh next latest version query").unwrap();
+    println!("DSH NEXT latest version: {dnext_ver}");
+    assert!(dnext_ver.to_ascii_lowercase().contains("next"));
     let dd_ed = find_edition("dsh", "desktop").unwrap();
-    let dd_ver = fetch_latest_version(&home, "dsh", &dd_ed, false).expect("dsh next latest version query").unwrap();
-    println!("DSH NEXT latest version: {dd_ver}");
-    assert!(!dd_ver.is_empty() && dd_ver.chars().next().unwrap().is_ascii_digit());
+    let dd_ver = fetch_latest_version(&home, "dsh", &dd_ed, false).expect("dsh desktop latest version query").unwrap();
+    println!("DSH Desktop latest version: {dd_ver}");
+    assert!(!dd_ver.is_empty() && dd_ver.chars().next().unwrap().is_ascii_digit() && !dd_ver.contains('-'), "DSH Desktop version must be plain semver, got {dd_ver}");
 }
 
 #[test]

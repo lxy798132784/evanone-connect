@@ -32,6 +32,7 @@ pub enum MethodKind {
     OpenCodeDesktop,
     QoderCnInno,
     CodexPlusSetup,
+    DshNextSetup,
     DshDesktopSetup,
 }
 
@@ -53,7 +54,7 @@ pub struct EditionSpec {
 pub const APP_IDS: &[&str] = &[
     "claude_code", "claude_desktop", "codex", "codex_plus", "opencode", "ccswitch", "gemini_cli", "workbuddy",
     "codebuddy", "openclaw", "hermes", "pi", "kimi", "zcode", "qoder", "grok_build", "dsh", "agy",
-    "omp", "mcode", "copilot_cli",
+    "omp", "mcode", "copilot_cli", "grok_bot", "qwen_code", "iflow", "crush",
 ];
 
 pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
@@ -106,11 +107,19 @@ pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
             e("desktop", "Qoder IDE 桌面版", "desktop", MethodKind::WingetInno { pkg_id: "Alibaba.QoderIDE" }, "官方 Inno 安装包", true, "", "", false, "Qoder IDE 图形桌面端（Inno 静默安装）。注：本工具的配置写入面向 Qoder CLI 的 settings.json。"),
             e("desktop_cn", "Qoder CN IDE 国内桌面版", "desktop", MethodKind::QoderCnInno, "官方 Inno 安装包（国内站）", true, "", "", true, "Qoder CN IDE 国内桌面版（官网国内直链约 215 MB，Inno 静默安装，与国际版桌面版互不影响）。写入 ~/.qoder-cn/settings.json；若桌面端模型下拉未出现，可在「设置 → 模型 → 添加模型」手动添加自定义接口。"),
         ],
+        "grok_bot" => vec![e("desktop", "Grok Bot 桌面版", "desktop", MethodKind::WingetNsis { pkg_id: "xAI.GrokBot" }, "官方 NSIS 安装包", true, "", "", true, "Grok Bot AI 队友桌面应用（Bot 在云端电脑执行任务，安装包约 135MB，NSIS 静默安装并支持自定义目录）。仅支持官方账号登录，不支持写入第三方 Key / Base URL。")],
         "grok_build" => vec![e("cli", "Grok Build CLI", "cli", np("@xai-official/grok", "grok", &["--ignore-scripts=false", "--include=optional", "--allow-scripts=@xai-official/grok"]), "官方 npm 包", true, "grok", "", false, "通过 npm 官方包安装，自动拉取 Windows 预编译二进制。")],
         "dsh" => vec![
             e("cli", "DeepSeek DSH CLI", "cli", np("@deepseek-ai/dsh", "dsh", &["--engine-strict", "--ignore-scripts=false", "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"]), "官方 npm 包", true, "dsh", "", false, "通过 npm 安装并允许必要原生模块构建脚本运行（命令行版，写入 ~/.dsh）。"),
-            e("desktop", "DSH NEXT 桌面版", "desktop", MethodKind::DshDesktopSetup, "GitHub 官方 NSIS 安装包", true, "", "", true, "DeepSeek Harness 官方桌面应用 DSH NEXT（anywhere-labs/deepseek-harness-desktop，安装包约 360 MB），NSIS 静默安装并校验 SHA256。与 DSH CLI 共用 ~/.dsh/.credentials.yaml 与 cordis.patch.yml 配置；桌面版默认不往系统 PATH 注入 dsh 命令。"),
+            e("next", "DSH NEXT 桌面版", "desktop", MethodKind::DshNextSetup, "官网 NEXT 渠道 NSIS 安装包", true, "", "", true, "DeepSeek Harness 官方 NEXT 新版桌面应用（官网 channel=next 渠道解析最新版本，GitHub anywhere-labs/dsh-desktop Release 校验 SHA256，安装包约 360 MB），NSIS 静默安装并支持自定义目录。与 CLI / 普通桌面版共用 ~/.dsh 凭据与供应商配置；不往系统 PATH 注入 dsh 命令。"),
+            e("desktop", "DSH Desktop 桌面版（原版）", "desktop", MethodKind::DshDesktopSetup, "官网原版渠道 NSIS 安装包", true, "", "", true, "DeepSeek Harness 原版桌面应用 DSH Desktop（官网默认 stable 渠道，即官网标注的原版 DSH Desktop，区别于 NEXT 新版；GitHub Release 校验 SHA256），NSIS 静默安装并支持自定义目录。与 CLI / NEXT 共用 ~/.dsh 配置。"),
         ],
+        "qwen_code" => vec![
+            e("cli", "Qwen Code CLI", "cli", np("@qwen-code/qwen-code", "qwen", &["--ignore-scripts=false"]), "官方 npm 包", true, "qwen", "", false, "阿里通义千问官方命令行 qwen（npm @qwen-code/qwen-code，内置 Node 22 兜底），配置写入 ~/.qwen/settings.json。"),
+            e("vscode_ext", "Qwen Code Companion 插件", "plugin", MethodKind::VsCodeExt { ext_id: "qwenlm.qwen-code-vscode-ide-companion" }, "VS Marketplace 官方扩展", false, "", "", false, "安装官方 qwenlm.qwen-code-vscode-ide-companion 扩展到 VS Code（插件底层调用 qwen 命令，建议同时安装 Qwen Code CLI）。与 CLI 共用 ~/.qwen/settings.json。"),
+        ],
+        "iflow" => vec![e("cli", "iFlow CLI（心流）", "cli", np("@iflow-ai/iflow-cli", "iflow", &["--ignore-scripts=false"]), "官方 npm 包", true, "iflow", "", false, "心流开放平台官方命令行（npm @iflow-ai/iflow-cli，官方要求 Node 22+，本工具自动准备便携 Node 22），支持 OpenAI 兼容第三方接口，写入 ~/.iflow/settings.json。")],
+        "crush" => vec![e("cli", "Crush CLI", "cli", np("@charmland/crush", "crush", &["--ignore-scripts=false"]), "官方 npm 包", true, "crush", "", false, "Charm 出品的开源终端 AI 编程 Agent（npm @charmland/crush，postinstall 拉取官方预编译二进制），配置写入 ~/.config/crush/crush.json。")],
         "agy" => vec![
             e("cli", "Antigravity CLI（命令行）", "cli", MethodKind::AgyCli, "官方原生二进制（SHA512 校验）", true, "agy", "", false, "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512，写入所选目录。"),
             e("desktop", "Antigravity 桌面版", "desktop", MethodKind::AntigravityDesktop, "官方 NSIS 安装包", true, "", "", true, "Antigravity 桌面 IDE（安装包较大），NSIS 静默安装并支持自定义目录。"),
@@ -184,6 +193,9 @@ pub fn default_dir_for(home: &Path, app_id: &str, ed: &EditionSpec) -> PathBuf {
                     "pi" => "Pi CLI",
                     "grok_build" => "Grok Build CLI",
                     "dsh" => "DSH CLI",
+                    "qwen_code" => "Qwen Code CLI",
+                    "iflow" => "iFlow CLI",
+                    "crush" => "Crush CLI",
                     "copilot_cli" => "Copilot CLI",
                     "qoder" => "Qoder CLI",
                     _ => ed.label,
@@ -198,7 +210,9 @@ pub fn default_dir_for(home: &Path, app_id: &str, ed: &EditionSpec) -> PathBuf {
         (MethodKind::OpenCodeDesktop, _, _) => la_prog.join("OpenCode"),
         (MethodKind::QoderCnInno, _, _) => la_prog.join("Qoder CN IDE"),
         (MethodKind::CodexPlusSetup, _, _) => la_prog.join("Codex++"),
-        (MethodKind::DshDesktopSetup, _, _) => la_prog.join("DSH NEXT"),
+        (MethodKind::DshNextSetup, _, _) => la_prog.join("DSH NEXT"),
+        (MethodKind::DshDesktopSetup, _, _) => la_prog.join("DSH Desktop"),
+        (MethodKind::WingetNsis { .. }, "grok_bot", _) => la_prog.join("Grok Bot"),
         (MethodKind::WingetMsix { .. }, _, _) | (MethodKind::VsCodeExt { .. }, _, _) | (MethodKind::VsExt { .. }, _, _) => PathBuf::new(),
         _ => la_prog.join(ed.label.replace(' ', "")),
     }
@@ -522,7 +536,8 @@ pub fn fetch_latest_version(_home: &Path, app_id: &str, ed: &EditionSpec, mirror
         MethodKind::OpenCodeDesktop => Ok(super::plugins::fetch_opencode_desktop_version()),
         MethodKind::QoderCnInno => Ok(None), // 官方固定最新直链，无公开版本号接口，更新时原地拉取最新安装包
         MethodKind::CodexPlusSetup => Ok(Some(github_nsis_release("BigPizzaV3/CodexPlusPlus", &codex_plus_asset_name)?.0)),
-        MethodKind::DshDesktopSetup => Ok(Some(github_nsis_release("anywhere-labs/deepseek-harness-desktop", &dsh_next_asset_name)?.0)),
+        MethodKind::DshNextSetup => Ok(Some(dsh_channel_release(true)?.0)),
+        MethodKind::DshDesktopSetup => Ok(Some(dsh_channel_release(false)?.0)),
     }
 }
 
@@ -532,6 +547,105 @@ fn codex_plus_asset_name(ver: &str) -> String {
 
 fn dsh_next_asset_name(ver: &str) -> String {
     format!("DSH-NEXT-{ver}-x64-Setup.exe")
+}
+
+fn dsh_desktop_asset_name(ver: &str) -> String {
+    format!("DSH-Desktop-{ver}-x64-Setup.exe")
+}
+
+/// 从 DSH 官网下载接口的 302 Location 解析 (版本号, 安装包文件名)。
+/// NEXT: .../DSH-NEXT-2.0.29-next-x64-Setup.exe → ("2.0.29-next", ...)
+/// 普通版: .../DSH-Desktop-2.0.18-x64-Setup.exe → ("2.0.18", ...)
+pub(crate) fn parse_dsh_channel_location(loc: &str, is_next: bool) -> Option<(String, String)> {
+    let clean = loc.split(['?', '#']).next().unwrap_or(loc);
+    let fname = clean.rsplit('/').next()?.trim().to_string();
+    let (prefix, suffix) = if is_next { ("DSH-NEXT-", "-x64-Setup.exe") } else { ("DSH-Desktop-", "-x64-Setup.exe") };
+    if !fname.starts_with(prefix) || !fname.ends_with(suffix) {
+        return None;
+    }
+    let ver = &fname[prefix.len()..fname.len() - suffix.len()];
+    if ver.is_empty() || !ver.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        return None;
+    }
+    let vl = ver.to_ascii_lowercase();
+    if !is_next && (vl.contains("next") || vl.contains("beta")) {
+        return None;
+    }
+    Some((ver.to_string(), fname))
+}
+
+/// 只读取 DSH 官网下载接口 302 Location（GET，不跟随重定向，HEAD 会被官网 405 拒绝）。
+fn dsh_channel_location(is_next: bool) -> Result<String, String> {
+    let url = if is_next {
+        "https://www.dshdesktop.cn/api/downloads/windows?fromweb=1&channel=next"
+    } else {
+        "https://www.dshdesktop.cn/api/downloads/windows?fromweb=1"
+    };
+    let agent = http_agent_no_redirect()?;
+    let resp = match agent.get(url).timeout(Duration::from_secs(20)).call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => return Err(format!("请求 DSH 官网下载渠道失败：{e}")),
+    };
+    let loc = resp.header("location").unwrap_or("").trim().to_string();
+    if loc.is_empty() {
+        return Err(format!("DSH 官网下载接口未返回重定向地址（HTTP {}）", resp.status()));
+    }
+    Ok(loc)
+}
+
+/// DSH 渠道 Release：优先用官网 dshdesktop.cn 对应渠道（next / 默认 stable）302 解析最新版本与安装包名，
+/// 再拼 GitHub Release（anywhere-labs/dsh-desktop）下载直链并从同 tag 的 SHA256SUMS.txt 取校验值。
+/// 若官网接口不可用：NEXT 回退 GitHub /releases/latest；普通版回退扫描 releases.atom 中非 next/beta 的正式 tag。
+fn dsh_channel_release(is_next: bool) -> Result<(String, String, Option<HashExpect>), String> {
+    let repo = "anywhere-labs/dsh-desktop";
+    let build_from_ver = |ver: &str, asset_name: &str| -> (String, String, Option<HashExpect>) {
+        let dl_base = format!("https://github.com/{repo}/releases/download/v{ver}");
+        let url = format!("{dl_base}/{asset_name}");
+        let mut expect = None;
+        if let Ok(sums) = get_text(&format!("{dl_base}/SHA256SUMS.txt"), 20) {
+            if let Some(hex) = parse_sha256_for_file(&sums, asset_name) {
+                expect = Some(HashExpect::Sha256(hex));
+            }
+        }
+        (ver.to_string(), url, expect)
+    };
+
+    if let Ok(loc) = dsh_channel_location(is_next) {
+        if let Some((ver, asset_name)) = parse_dsh_channel_location(&loc, is_next) {
+            return Ok(build_from_ver(&ver, &asset_name));
+        }
+    }
+
+    if is_next {
+        return github_nsis_release(repo, &dsh_next_asset_name);
+    }
+    // 普通 Desktop 兜底：GitHub /releases/latest 目前指向 NEXT，因此扫描 atom feed 找正式版 tag（纯 x.y.z）
+    let atom = get_text(&format!("https://github.com/{repo}/releases.atom"), 20)?;
+    let mut search = atom.as_str();
+    while let Some(pos) = search.find("/releases/tag/") {
+        let tail = &search[pos + "/releases/tag/".len()..];
+        let tag: String = tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect();
+        let ver = tag.trim_start_matches('v');
+        let pure = !ver.is_empty()
+            && ver.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+            && ver.split('.').count() == 3
+            && !ver.contains('-');
+        if pure {
+            let asset = dsh_desktop_asset_name(ver);
+            let dl_base = format!("https://github.com/{repo}/releases/download/{tag}");
+            if let Ok(sums) = get_text(&format!("{dl_base}/SHA256SUMS.txt"), 20) {
+                if let Some(hex) = parse_sha256_for_file(&sums, &asset) {
+                    return Ok((ver.to_string(), format!("{dl_base}/{asset}"), Some(HashExpect::Sha256(hex))));
+                }
+            }
+        }
+        search = &tail[tag.len().max(1)..];
+        if search.is_empty() {
+            break;
+        }
+    }
+    Err("未能从官网渠道或 GitHub 正式版记录解析 DSH Desktop 最新版本".into())
 }
 
 /// 解析 GitHub Release 中的 SHA256SUMS.txt（格式：<64位hex>  <文件名> 或 <hash> *<文件名>）。
@@ -578,12 +692,21 @@ fn github_nsis_release(repo: &str, asset_name_fn: &dyn Fn(&str) -> String) -> Re
 }
 
 fn install_github_nsis(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, repo: &str, asset_name_fn: &dyn Fn(&str) -> String, label: &str, install_root: &Path, stage_dir: &Path) -> Result<(String, String), String> {
-    let (ver, url, expect) = github_nsis_release(repo, asset_name_fn)?;
+    let tuple = github_nsis_release(repo, asset_name_fn)?;
+    run_github_nsis_tuple(ctx, app_id, ed, label, install_root, stage_dir, tuple)
+}
+
+fn install_dsh_channel(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, is_next: bool, label: &str, install_root: &Path, stage_dir: &Path) -> Result<(String, String), String> {
+    let tuple = dsh_channel_release(is_next)?;
+    run_github_nsis_tuple(ctx, app_id, ed, label, install_root, stage_dir, tuple)
+}
+
+fn run_github_nsis_tuple(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, label: &str, install_root: &Path, stage_dir: &Path, (ver, url, expect): (String, String, Option<HashExpect>)) -> Result<(String, String), String> {
     (ctx.log)(&format!("从 GitHub 官方 Release 下载 {label} v{ver}…"));
     if expect.is_none() {
         (ctx.log)("提示：未获取到 SHA256SUMS 校验值，将使用官方 HTTPS 直链下载。");
     }
-    let dest = stage_dir.join(format!("{app_id}-setup.exe"));
+    let dest = stage_dir.join(format!("{app_id}-{}-setup.exe", ed.id));
     download_to_file(&url, &dest, expect.as_ref(), &|d, t| (ctx.progress)("正在下载官方安装包", download_ratio(d, t) * 88.0, d, t))?;
     (ctx.progress)("正在静默安装（NSIS）", 92.0, 0, None);
     exec_nsis(&dest, install_root, "user", ctx)?;
@@ -739,7 +862,12 @@ pub fn desktop_reg_matches(app_id: &str, edition_id: &str, display_name: &str, u
     match app_id {
         "workbuddy" => dn.starts_with("workbuddy ") || dn == "workbuddy",
         "codex_plus" => dn == "codex++" || dn.starts_with("codex++ "),
-        "dsh" => edition_id == "desktop" && (dn.starts_with("dsh next") || dn.starts_with("dsh desktop")),
+        "dsh" => match edition_id {
+            "next" => dn.starts_with("dsh next") || dn.starts_with("dsh-next"),
+            "desktop" => (dn == "dsh desktop" || dn.starts_with("dsh desktop ")) && !dn.contains("next") && !dn.contains("beta"),
+            _ => false,
+        },
+        "grok_bot" => edition_id == "desktop" && (dn == "grok bot" || dn.starts_with("grok bot ")),
         "agy" => dn.contains("antigravity"),
         "zcode" => dn.contains("zcode"),
         "codebuddy" => (dn.starts_with("codebuddy") || us.contains("codebuddy")) && !dn.contains("cli") && !us.contains("codebuddy-cli"),
@@ -877,7 +1005,7 @@ impl DetectCache {
                 return LocalInstall::default();
             }
             MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno
-            | MethodKind::CodexPlusSetup | MethodKind::DshDesktopSetup => {
+            | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup => {
                 for r in &self.reg_apps {
                     if desktop_reg_matches(app_id, ed.id, &r.display_name, &r.uninstall_string) {
                         let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
@@ -1588,7 +1716,8 @@ pub fn execute_install(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec) -> Result<
         MethodKind::OpenCodeDesktop => super::plugins::install_opencode_desktop(ctx),
         MethodKind::QoderCnInno => super::plugins::install_qoder_cn_ide(ctx),
         MethodKind::CodexPlusSetup => install_github_nsis(ctx, app_id, ed, "BigPizzaV3/CodexPlusPlus", &codex_plus_asset_name, "Codex++", &install_root, &stage_dir),
-        MethodKind::DshDesktopSetup => install_github_nsis(ctx, app_id, ed, "anywhere-labs/deepseek-harness-desktop", &dsh_next_asset_name, "DSH NEXT 桌面版", &install_root, &stage_dir),
+        MethodKind::DshNextSetup => install_dsh_channel(ctx, app_id, ed, true, "DSH NEXT 桌面版", &install_root, &stage_dir),
+        MethodKind::DshDesktopSetup => install_dsh_channel(ctx, app_id, ed, false, "DSH Desktop 桌面版", &install_root, &stage_dir),
     }
 }
 

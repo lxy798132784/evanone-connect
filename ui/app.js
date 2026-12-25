@@ -57,7 +57,7 @@ const knownToolTaskStatus = new Map();
 const VIEW_META = {
   connect: { title: "连接与 Key", sub: "账号登录本站、手动粘贴 Key（可接其他中转站）或选择第三方官方模板", next: "models", nextLabel: "下一步：模型列表" },
   models: { title: "模型列表", sub: "点选要导入的模型，未启用的模型不会写入目标客户端", next: "targets", nextLabel: "下一步：目标应用" },
-  targets: { title: "目标应用", sub: "按厂商与开源分组展示 38 个独立版本：安装、更新、卸载与打开本地路径各自独立", next: null, nextLabel: "" },
+  targets: { title: "目标应用", sub: "按厂商与开源分组展示 44 个独立版本：安装、更新、卸载、启动重启与打开本地路径各自独立", next: null, nextLabel: "" },
   advanced: { title: "高级设置", sub: "自定义接口地址与默认模型映射，通常保持默认即可", next: "targets", nextLabel: "返回目标应用" },
   history: { title: "导入记录", sub: "每次导入自动生成备份事务，出现异常可一键回滚", next: "connect", nextLabel: "去配置 Key" },
 };
@@ -536,7 +536,7 @@ function renderTargets() {
         if (!isKeylessTarget(item)) selected.add(item.id);
       }
       renderTargets();
-      if (skipped > 0) toast("已勾选本组支持写 Key 的版本；CodeBuddy Visual Studio 插件仅支持官方账号登录，已跳过");
+      if (skipped > 0) toast(`已勾选本组支持写 Key 的版本（${skipped} 个仅支持官方账号登录的版本已跳过）`);
     });
     $(".g-sel-none", head).addEventListener("click", (e) => {
       e.stopPropagation();
@@ -588,7 +588,7 @@ function renderTargets() {
         if (selected.has(t.id)) selected.delete(t.id);
         else {
           selected.add(t.id);
-          if (isKeylessTarget(t)) toast("提示：CodeBuddy Visual Studio 插件仅支持插件内登录官方账号，导入时不会写入 Key 文件");
+          if (isKeylessTarget(t)) toast(`提示：${t.name}仅支持官方账号登录，导入时不会写入 Key 文件`);
         }
         renderTargets();
       });
@@ -596,7 +596,7 @@ function renderTargets() {
         e.stopPropagation();
         if (busy) return;
         if (isKeylessTarget(t)) {
-          toast("CodeBuddy Visual Studio 插件仅支持官方账号登录，无需也不支持自定义写入 Key 规则");
+          toast(`${t.name}仅支持官方账号登录，无需也不支持自定义写入 Key 规则`);
           return;
         }
         openTargetEditor(t.id);
@@ -1720,7 +1720,7 @@ async function init() {
       }
     }
     renderTargets();
-    if (skipped > 0) toast("已勾选已安装的支持写 Key 版本（跳过仅支持官方账号登录的 VS 插件）");
+    if (skipped > 0) toast(`已勾选已安装的支持写 Key 版本（跳过 ${skipped} 个仅官方账号登录的版本）`);
   });
   $("#clearTargets").addEventListener("click", () => {
     selected.clear();
@@ -2036,7 +2036,7 @@ function applyProviderPreset(id, silent = false) {
 /* ---------------- 四按钮独立版本卡片：安装 / 更新 / 卸载 / 打开本地路径 ---------------- */
 
 function isKeylessTarget(t) {
-  return !!(t && (t.id === "codebuddy_vs" || t.edition_id === "vs_ext"));
+  return !!(t && (t.id === "codebuddy_vs" || t.id === "grok_bot" || t.edition_id === "vs_ext"));
 }
 
 function taskMatchesCard(task, t) {
@@ -2366,6 +2366,8 @@ function openUninstallModal(targetId) {
   let extraLi = "";
   if (t.id === "codebuddy_vs") {
     extraLi = "<li><strong>请先完全关闭所有 Visual Studio 窗口</strong>（检测到 devenv.exe 运行会拒绝执行卸载）。</li><li>仅移除 CodeBuddy 插件扩展，不影响 Visual Studio 本体与其他扩展。</li>";
+  } else if (t.id === "grok_bot") {
+    extraLi = "<li>仅移除本机 Grok Bot 桌面客户端，不影响云端 Bot、账号数据与云端 Vault。</li>";
   } else if (isPlug) {
     extraLi = "<li>若编辑器正在运行导致目录锁定，请先关闭对应编辑器窗口后重试。</li>";
   }
@@ -2374,7 +2376,7 @@ function openUninstallModal(targetId) {
       "<li><strong>不会删除个人配置文件</strong>（如 " + esc(t.path_hint || "用户配置目录") + "）与历史记录。</li>" + extraLi
     : "<li>将运行该版本的官方/包管理卸载流程，只移除程序文件与启动器。</li>" +
       "<li><strong>不会删除配置文件</strong>（如 " + esc(t.path_hint || "用户配置目录") + "）与你的 API 配置；如需彻底清理可自行删除。</li>" +
-      "<li>卸载前请先关闭正在运行的该应用；若弹出系统 UAC 权限确认框，请点击「是」。</li>";
+      "<li>卸载前请先关闭正在运行的该应用；若弹出系统 UAC 权限确认框，请点击「是」。</li>" + extraLi;
   openModal({
     title: `${isPlug ? "卸载插件" : "卸载应用"} · ${t.name}`,
     sub: "只卸载程序本体，保留你的个人配置、模型与历史数据",
@@ -2945,8 +2947,10 @@ function updateInstallProgressDom(t) {
       const doneTarget = targets.find((x) => x.id === cidDone);
       const isPlugDone = !!(doneTarget && doneTarget.kind === "plugin");
       const keylessDone = isKeylessTarget(doneTarget) || (t.app_id === "codebuddy" && t.edition_id === "vs_ext");
-      const doneHint = keylessDone
-        ? "插件本体已安装完成。请启动 Visual Studio 2022，在菜单「工具 → CodeBuddy」内登录官方账号使用（无需导入 Key）。"
+      const doneHint = doneTarget && doneTarget.id === "grok_bot"
+        ? "Grok Bot 客户端已安装完成。请点击「启动」打开应用并登录官方账号使用（Bot 在云端电脑运行，无需导入 Key）。"
+        : keylessDone
+          ? "插件本体已安装完成。请启动 Visual Studio 2022，在菜单「工具 → CodeBuddy」内登录官方账号使用（无需导入 Key）。"
         : isPlugDone
           ? "插件已安装完成。若 VS Code 当前正在运行，请在编辑器内执行 Developer: Reload Window（重载窗口）或重启 VS Code 以加载插件。"
           : "已自动重新检测并勾选该版本；新开终端即可使用命令行（若本机终端已打开，建议重开终端让 PATH 生效）。";
