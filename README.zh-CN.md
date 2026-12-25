@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/平台-Windows%20x64-0078D6" alt="Windows x64" />
     <img src="https://img.shields.io/badge/技术栈-Tauri%202%20%7C%20Rust%20%7C%20原生%20JS-dea584" alt="Tauri 2 + Rust + 原生 JS" />
     <img src="https://img.shields.io/badge/许可证-MIT-green" alt="MIT 许可证" />
+    <a href="https://evanone.com"><img src="https://img.shields.io/badge/default%20endpoint-evanone.com-5F64E8" alt="默认接口：evanone.com" /></a>
   </p>
 </div>
 
@@ -16,17 +17,25 @@
 
 **密钥只留在本机。** 每次导入都会先预览字段差异、自动备份，并支持一键回滚。
 
+## 关于 EvanOne
+
+[![Evanone Connect × EvanOne 推广横幅](assets/banners/evanone-connect/gradient-1500x500.png)](https://evanone.com)
+
+**默认内置接口：** [EvanOne](https://evanone.com) 是统一 AI API 网关与管理后台。在「连接与 Key」登录 EvanOne 站点，即可拉取模型列表，并把 Key 一次性导入所有勾选的工具；也支持填入任意 OpenAI / Anthropic 兼容中转或官方端点，不绑定单一服务。
+
+<p align="center"><a href="https://evanone.com"><strong>访问 evanone.com →</strong></a></p>
+
 ![目标应用面板：44 张独立卡片、本机版本号与启动重启操作](docs/screenshots/targets-dark.png)
 
 ## 目录
 
+- [关于 EvanOne](#关于-evanone)
 - [解决什么问题](#解决什么问题)
 - [核心能力](#核心能力)
 - [界面预览](#界面预览)
 - [快速开始](#快速开始)
 - [支持的工具](#支持的工具)
 - [工作原理](#工作原理)
-- [关于 EvanOne](#关于-evanone)
 - [Star History](#star-history)
 - [安全与隐私](#安全与隐私)
 - [文档](#文档)
@@ -108,16 +117,6 @@ Evanone Connect 不只是配置编辑器，而是管理每个版本的**完整�
 | `ui/` | 五步工作区界面、深浅主题、统一错误弹窗 |
 
 设置、备份与事务记录位于 `%APPDATA%\com.evanone.connect\`（不可写时依次回退到 `%LOCALAPPDATA%\com.evanone.connect`、`~/.evanone-connect`、临时目录）。
-
-## 关于 EvanOne
-
-[EvanOne](https://evanone.com)（`evanone.com`）是统一 AI API 网关与管理后台，也是 Evanone Connect 默认内置的接口地址。在「连接与 Key」登录 EvanOne 站点，即可拉取可用模型列表，并把 Key 一次性导入所有勾选的工具。
-
-不绑定单一服务：也可以填入任意 OpenAI / Anthropic 兼容接口地址与 Key，或选用内置 20 套服务商模板。
-
-[![Evanone Connect × EvanOne 推广横幅](assets/banners/evanone-connect/gradient-1500x500.png)](https://evanone.com)
-
-推广素材：[横幅 1500×500](assets/banners/evanone-connect/gradient-1500x500.png) · [GitHub Social Preview 1280×640](assets/banners/evanone-connect/social-1280x640.png) · [中文宣传海报 1080×1080](assets/banners/evanone-connect/poster-1080x1080.png)
 
 ## Star History
 

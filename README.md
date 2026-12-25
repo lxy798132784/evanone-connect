@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D6" alt="Windows x64" />
     <img src="https://img.shields.io/badge/stack-Tauri%202%20%7C%20Rust%20%7C%20Vanilla%20JS-dea584" alt="Tauri 2, Rust, Vanilla JS" />
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" />
+    <a href="https://evanone.com"><img src="https://img.shields.io/badge/default%20endpoint-evanone.com-5F64E8" alt="Default endpoint: evanone.com" /></a>
   </p>
 </div>
 
@@ -16,17 +17,25 @@
 
 **Keys stay on your machine.** Every import is previewed, backed up and one click away from rollback.
 
+## EvanOne
+
+[![Evanone Connect × EvanOne banner](assets/banners/evanone-connect/gradient-1500x500.png)](https://evanone.com)
+
+**Built-in default endpoint:** [EvanOne](https://evanone.com) is a unified AI API gateway and admin dashboard. Sign in from **Connect & Key** to fetch models and import your key into every selected tool at once — or use any OpenAI / Anthropic compatible relay or official provider. No lock-in.
+
+<p align="center"><a href="https://evanone.com"><strong>Visit evanone.com →</strong></a></p>
+
 ![Evanone Connect target applications dashboard with installed versions and per-card actions](docs/screenshots/targets-dark.png)
 
 ## Contents
 
+- [EvanOne](#evanone)
 - [Why](#why)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Quick Start](#quick-start)
 - [Supported Tools](#supported-tools)
 - [How It Works](#how-it-works)
-- [EvanOne](#evanone)
 - [Star History](#star-history)
 - [Security & Privacy](#security--privacy)
 - [Documentation](#documentation)
@@ -110,16 +119,6 @@ Two cards (**CodeBuddy Visual Studio extension** and **Grok Bot Desktop**) are *
 | `ui/` | Five-step workspace UI, dark/light themes, unified error modal |
 
 App settings, backups and transaction history live under `%APPDATA%\com.evanone.connect\` (with automatic fallback to `%LOCALAPPDATA%\com.evanone.connect`, `~/.evanone-connect` or the temp directory).
-
-## EvanOne
-
-[EvanOne](https://evanone.com) (`evanone.com`) is a unified AI API gateway and admin dashboard, and the built-in default endpoint of Evanone Connect. Sign in from **Connect & Key** to fetch available models and import your key into every selected tool in one pass.
-
-Prefer another provider? There is no lock-in: paste any OpenAI-compatible / Anthropic-compatible base URL and key, or pick one of the 20 built-in provider templates.
-
-[![Evanone Connect × EvanOne banner](assets/banners/evanone-connect/gradient-1500x500.png)](https://evanone.com)
-
-Shareable assets: [social header 1500×500](assets/banners/evanone-connect/gradient-1500x500.png) · [GitHub social preview 1280×640](assets/banners/evanone-connect/social-1280x640.png) · [中文宣传海报 1080×1080](assets/banners/evanone-connect/poster-1080x1080.png)
 
 ## Star History
 
