@@ -63,8 +63,8 @@ fn is_msi_reg_app(r: &RegApp) -> bool {
         || (r.key_name.starts_with('{') && r.key_name.ends_with('}'))
 }
 
-fn find_desktop_reg(app_id: &str, apps: &[RegApp]) -> Option<RegApp> {
-    apps.iter().find(|r| desktop_reg_matches(app_id, &r.display_name, &r.uninstall_string)).cloned()
+fn find_desktop_reg(app_id: &str, edition_id: &str, apps: &[RegApp]) -> Option<RegApp> {
+    apps.iter().find(|r| desktop_reg_matches(app_id, edition_id, &r.display_name, &r.uninstall_string)).cloned()
 }
 
 fn find_ccswitch_msi_reg(apps: &[RegApp]) -> Option<RegApp> {
@@ -116,10 +116,10 @@ fn run_msi_uninstall(guid: &str, log: &dyn Fn(&str), timeout: Duration) -> Resul
 
 fn execute_desktop_uninstall(home: &Path, app_id: &str, ed: &EditionSpec, log: &dyn Fn(&str)) -> Result<(), String> {
     let reg_apps = read_uninstall_apps();
-    let Some(r) = find_desktop_reg(app_id, &reg_apps) else {
+    let Some(r) = find_desktop_reg(app_id, ed.id, &reg_apps) else {
         return Err(format!("未在系统卸载列表中找到 {}（{}），可能已被手动删除", ed.label, app_id));
     };
-    let is_inno = matches!(ed.method, MethodKind::WingetInno { .. });
+    let is_inno = matches!(ed.method, MethodKind::WingetInno { .. } | MethodKind::QoderCnInno);
     if is_msi_reg_app(&r) {
         let guid = msi_guid_of(&r).ok_or_else(|| "未找到 MSI 产品 GUID，无法执行卸载".to_string())?;
         return run_msi_uninstall(&guid, log, Duration::from_secs(600));
@@ -144,7 +144,7 @@ fn execute_desktop_uninstall(home: &Path, app_id: &str, ed: &EditionSpec, log: &
     // NSIS 卸载器有时会复制自身到临时目录后立即返回；轮询等待注册表项真正消失（最多 45 秒）
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(45) {
-        let still = find_desktop_reg(app_id, &read_uninstall_apps()).is_some();
+        let still = find_desktop_reg(app_id, ed.id, &read_uninstall_apps()).is_some();
         if !still {
             log("系统卸载项已移除");
             let _ = home;
@@ -396,10 +396,17 @@ fn native_or_script_cli_uninstall(
     }
 
     match ed.method {
-        MethodKind::ClaudeNative | MethodKind::CodexZip | MethodKind::OpencodeZip | MethodKind::KimiExe | MethodKind::AgyCli => {
+        MethodKind::ClaudeNative | MethodKind::CodexZip | MethodKind::OpencodeZip | MethodKind::KimiExe | MethodKind::AgyCli | MethodKind::CodebuddyNative => {
             let mut removed_any = false;
             let mut removed_dirs: Vec<PathBuf> = Vec::new();
             for root in &roots {
+                if matches!(ed.method, MethodKind::CodebuddyNative) {
+                    // 原生版只删记录/默认目录里的 codebuddy.exe，绝不动 node_modules 下的 npm 版
+                    let marker = root.join(".evanone-codebuddy-native-version");
+                    if marker.is_file() {
+                        fs::remove_file(&marker).ok();
+                    }
+                }
                 for ext in [".exe"] {
                     let f = root.join(format!("{}{ext}", ed.bin_name));
                     if f.is_file() {
@@ -505,9 +512,21 @@ fn execute_uninstall(
         MethodKind::WingetMsix { .. } => {
             execute_msix_uninstall(app_id, log, &|st, pct| progress(st, pct))?;
         }
-        MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop => {
+        MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno => {
             progress("正在执行官方静默卸载程序", 30.0);
             execute_desktop_uninstall(home, app_id, ed, log)?;
+        }
+        MethodKind::VsCodeExt { ext_id } => {
+            progress("正在卸载 VS Code 插件", 25.0);
+            plugins::uninstall_vscode_ext(home, ext_id, log)?;
+        }
+        MethodKind::VsExt { vsix_id, .. } => {
+            progress("正在卸载 Visual Studio 插件", 25.0);
+            plugins::uninstall_vs_ext(home, vsix_id, log)?;
+        }
+        MethodKind::OpenCodeDesktop => {
+            progress("正在卸载 OpenCode 桌面版", 30.0);
+            plugins::uninstall_opencode_desktop(home, local, log)?;
         }
         MethodKind::CcswitchZip => {
             progress("正在卸载 CC Switch 程序", 30.0);
@@ -522,6 +541,7 @@ fn execute_uninstall(
         | MethodKind::OpencodeZip
         | MethodKind::KimiExe
         | MethodKind::AgyCli
+        | MethodKind::CodebuddyNative
         | MethodKind::McodeScript
         | MethodKind::HermesScript
         | MethodKind::OmpScript => {
@@ -558,6 +578,9 @@ pub fn start_uninstall_inner(home: PathBuf, data_dir: PathBuf, target_id: String
     let local = cache.detect_local_fast(&home, &app_id, &ed, &rec_dirs);
     if !local.installed {
         return Err(format!("当前未检测到 {} 已安装，无需卸载", meta.name));
+    }
+    if matches!(ed.method, MethodKind::VsExt { .. }) && plugins::is_devenv_running() {
+        return Err("检测到 Visual Studio（devenv.exe）正在运行，请先关闭所有 Visual Studio 窗口后再卸载插件。".into());
     }
 
     let key = task_key(&app_id, &edition_id);

@@ -488,6 +488,9 @@ fn hint_for(id: &str) -> Option<String> {
 }
 
 pub fn build_override(home: &Path, id: &str, ctx: &Ctx, ov: &TargetOverride) -> AdapterOutput {
+    if id == "codebuddy_vs" {
+        return super::codebuddy_vs_noop();
+    }
     let name = name_for(id);
     if id == super::ccswitch::ID {
         let db = if ov.db_path.trim().is_empty() {
@@ -637,25 +640,26 @@ fn fallback_rules(home: &Path, id: &str, ctx: &Ctx) -> Vec<TargetFileRule> {
     })
     .to_string();
     match id {
-        "claude_code" => vec![fb("~/.claude/settings.json".into(), r#"{"env":{"ANTHROPIC_BASE_URL":"{{base_anthropic}}","ANTHROPIC_AUTH_TOKEN":"{{key}}"}}"#, true)],
-        "codex" | "codex_desktop" => vec![fb(
+        "claude_code" | "claude_code_vscode" => vec![fb("~/.claude/settings.json".into(), r#"{"env":{"ANTHROPIC_BASE_URL":"{{base_anthropic}}","ANTHROPIC_AUTH_TOKEN":"{{key}}"}}"#, true)],
+        "codex" | "codex_desktop" | "codex_vscode" => vec![fb(
             "~/.codex/config.toml".into(),
             &format!("model_provider = \"evanone\"\n\n[model_providers.evanone]\nname = \"{}\"\nbase_url = \"{{{{base_openai}}}}\"\nwire_api = \"{{{{codex_wire_api}}}}\"\nrequires_openai_auth = true\n", ctx.provider_name),
             true,
         )],
-        "gemini_cli" => vec![fb("~/.gemini/.env".into(), "GOOGLE_GEMINI_BASE_URL={{base_anthropic}}\nGEMINI_API_KEY={{key}}\n", true)],
-        "opencode" => vec![fb("~/.config/opencode/opencode.json".into(), &json!({"provider":{"evanone":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":ctx.base_openai,"apiKey":"{{key}}"}}}}).to_string(), true)],
+        "gemini_cli" | "gemini_cli_vscode" => vec![fb("~/.gemini/.env".into(), "GOOGLE_GEMINI_BASE_URL={{base_anthropic}}\nGEMINI_API_KEY={{key}}\n", true)],
+        "opencode" | "opencode_vscode" | "opencode_desktop" => vec![fb("~/.config/opencode/opencode.json".into(), &json!({"provider":{"evanone":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":ctx.base_openai,"apiKey":"{{key}}"}}}}).to_string(), true)],
         "hermes" => vec![fb("%LOCALAPPDATA%\\hermes\\config.yaml".into(), &format!("model:\n  provider: evanone\ncustom_providers:\n  evanone:\n    base_url: {}\n    api_key: \"{{{{key}}}}\"\n", ctx.base_openai), true)],
         "omp" => vec![fb("~/.omp/agent/models.yml".into(), &format!("providers:\n  evanone:\n    baseUrl: {}\n    apiKey: \"{{{{key}}}}\"\n", ctx.base_openai), true)],
         "mcode" => vec![fb("~/.minimax/config.yaml".into(), &format!("custom_provider:\n  evanone:\n    base_url: {}\n    api_key: \"{{{{key}}}}\"\n", ctx.base_openai), true)],
-        "kimi" | "kimi_desktop" => vec![fb("~/.kimi-code/config.toml".into(), &format!("[providers.evanone]\ntype = \"openai_legacy\"\nbase_url = \"{}\"\napi_key = \"{{{{key}}}}\"\n", ctx.base_openai), true)],
+        "kimi" | "kimi_desktop" | "kimi_vscode" => vec![fb("~/.kimi-code/config.toml".into(), &format!("[providers.evanone]\ntype = \"openai_legacy\"\nbase_url = \"{}\"\napi_key = \"{{{{key}}}}\"\n", ctx.base_openai), true)],
         "grok_build" => vec![fb("~/.grok/config.toml".into(), &format!("[model.\"evanone/grok-4\"]\nmodel = \"grok-4\"\nbase_url = \"{}\"\napi_key = \"{{{{key}}}}\"\napi_backend = \"responses\"\n", ctx.base_openai), true)],
         "pi" | "omp_models" => vec![fb("~/.pi/agent/models.json".into(), format!("{{\"providers\":{{\"evanone\":{provider_json}}}}}").as_str(), true)],
         "workbuddy" => vec![fb("~/.workbuddy/models.json".into(), "{\"models\":[]}", false)],
-        "codebuddy" | "codebuddy_desktop" => vec![fb("~/.codebuddy/models.json".into(), "{\"models\":[]}", false)],
+        "codebuddy" | "codebuddy_desktop" | "codebuddy_vscode" | "codebuddy_native" => vec![fb("~/.codebuddy/models.json".into(), "{\"models\":[]}", false)],
+        "codebuddy_vs" => vec![],
         "openclaw" => vec![fb("~/.openclaw/openclaw.json".into(), &json!({"models":{"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}","api":"openai-completions"}}}}).to_string(), true)],
         "qoder" | "qoder_desktop" => vec![fb("~/.qoder/settings.json".into(), &json!({"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}).to_string(), true)],
-        "qoder_cn" => vec![fb("~/.qoder-cn/settings.json".into(), &json!({"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}).to_string(), true)],
+        "qoder_cn" | "qoder_cn_desktop" => vec![fb("~/.qoder-cn/settings.json".into(), &json!({"providers":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}).to_string(), true)],
         "zcode" => vec![fb("~/.zcode/v2/provider_config.json".into(), &json!({"schemaVersion":1,"providerConfigRules":{"providerRules":{"evanone":{"baseUrl":ctx.base_openai,"apiKey":"{{key}}"}}}}).to_string(), true)],
         "agy" | "agy_desktop" => vec![fb("~/.gemini/config/config.json".into(), &json!({"gateway":{"enabled":true,"url":ctx.base_anthropic}}).to_string(), true)],
         "copilot_cli" => vec![fb("~/.copilot/providers.json".into(), &json!({"providers":{"evanone":{"type":"openai","base_url":ctx.base_openai,"api_key":"{{key}}"}}}).to_string(), true)],
@@ -666,6 +670,17 @@ fn fallback_rules(home: &Path, id: &str, ctx: &Ctx) -> Vec<TargetFileRule> {
 
 pub fn draft_for(home: &Path, id: &str, ctx: &Ctx) -> TargetDraft {
     let name = name_for(id);
+    if id == "codebuddy_vs" {
+        return TargetDraft {
+            id: id.into(),
+            name,
+            files: vec![],
+            db_path: String::new(),
+            is_ccswitch: false,
+            warnings: vec!["CodeBuddy Visual Studio 插件仅支持腾讯云官方账号登录，不支持写入第三方 Key / Base URL。".into()],
+            note: Some("此插件没有第三方 Key 配置文件，因此不提供可写的 JSON 规则；本工具仍可正常为它安装、更新和卸载。".into()),
+        };
+    }
     if id == super::ccswitch::ID {
         let db = super::ccswitch::default_db(home).display().to_string();
         return TargetDraft {

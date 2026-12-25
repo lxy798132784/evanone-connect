@@ -1213,7 +1213,7 @@ fn copilot_cli_byok_merge_and_idempotent() {
 fn catalog_all_supported_and_buildable() {
     let home = tmp_home("catalog");
     let targets = adapters::detect_all(&home);
-    assert_eq!(targets.len(), 26, "26 independent edition cards expected");
+    assert_eq!(targets.len(), 36, "36 independent edition cards expected");
     assert!(crate::adapters::is_codex_msix_dir("OpenAI.ChatGPT_26.1218.0_x64__2p2nqsd0c76g0"));
     assert!(crate::adapters::is_codex_msix_dir("openai.codex_1.0_x64__abc"));
     assert!(!crate::adapters::is_codex_msix_dir("openai.chatgpt.primaryruntime_x64"));
@@ -1266,6 +1266,46 @@ fn catalog_all_supported_and_buildable() {
     sc.codex_wire_api = "chat".into();
     let cx = adapters::build(&home, "codex", &Ctx::from("sk-test-1234567890", &sc));
     assert!(cx.plan.ok);
+
+    // v0.8 新增 10 张特殊版本卡片：id、分组与共享配置文件映射核对
+    let new_cards: &[(&str, &str, &str, &str, &str, &str)] = &[
+        ("codebuddy_vscode", "codebuddy", "vscode_ext", "tencent", "plugin", ".codebuddy/models.json"),
+        ("codebuddy_vs", "codebuddy", "vs_ext", "tencent", "plugin", ""),
+        ("codebuddy_native", "codebuddy", "cli_native", "tencent", "cli", ".codebuddy/models.json"),
+        ("claude_code_vscode", "claude_code", "vscode_ext", "anthropic", "plugin", ".claude/settings.json"),
+        ("codex_vscode", "codex", "vscode_ext", "openai", "plugin", ".codex/config.toml"),
+        ("gemini_cli_vscode", "gemini_cli", "vscode_ext", "google", "plugin", ".gemini/.env"),
+        ("kimi_vscode", "kimi", "vscode_ext", "moonshot", "plugin", ".kimi-code/config.toml"),
+        ("opencode_vscode", "opencode", "vscode_ext", "opensource", "plugin", ".config/opencode/opencode.json"),
+        ("opencode_desktop", "opencode", "desktop", "opensource", "desktop", ".config/opencode/opencode.json"),
+        ("qoder_cn_desktop", "qoder", "desktop_cn", "alibaba", "desktop", ".qoder-cn/settings.json"),
+    ];
+    for (tid, app_id, eid, group, kind, cfg_frag) in new_cards {
+        let t = targets.iter().find(|x| x.id == *tid).unwrap_or_else(|| panic!("missing card {tid}"));
+        assert_eq!((t.app_id.as_str(), t.edition_id.as_str(), t.group.as_str(), t.kind.as_str()), (*app_id, *eid, *group, *kind));
+        assert_eq!(t.supported, true);
+        assert!(crate::toolmgr::plans::find_edition(app_id, eid).is_some(), "missing EditionSpec for {app_id}/{eid}");
+        let out = adapters::build(&home, tid, &ctx());
+        assert!(out.plan.ok, "{tid} plan should be ok: {:?}", out.plan.error);
+        if cfg_frag.is_empty() {
+            assert!(out.writes.is_empty(), "codebuddy_vs must never write files");
+            assert!(out.plan.files.is_empty());
+        } else {
+            let norm = |s: String| s.replace('\\', "/");
+            assert!(out.plan.files.iter().any(|f| norm(f.path.clone()).contains(cfg_frag)), "{tid} should target {cfg_frag}, got {:?}", out.plan.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>());
+        }
+    }
+
+    // codebuddy_vs 即使被人为配置了自定义写入规则，也绝不落盘
+    let mut sov = Settings::default();
+    sov.target_overrides.insert("codebuddy_vs".into(), crate::model::TargetOverride {
+        enabled: true,
+        db_path: String::new(),
+        files: vec![crate::model::TargetFileRule { path: home.join("should-not-exist.json").to_string_lossy().to_string(), content: "{\"x\":1}".into(), format: "json".into(), merge: false }],
+    });
+    let vs_out = adapters::build(&home, "codebuddy_vs", &Ctx::from("sk-test-1234567890", &sov));
+    assert!(vs_out.writes.is_empty() && vs_out.plan.files.is_empty() && vs_out.plan.ok);
+    assert!(!home.join("should-not-exist.json").exists());
 }
 
 #[test]

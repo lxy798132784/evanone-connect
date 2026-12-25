@@ -2,6 +2,7 @@
 pub mod plans;
 pub(crate) mod runtime;
 mod uninstall;
+pub mod plugins;
 
 pub(crate) use runtime::json_http_agent;
 
@@ -39,6 +40,11 @@ pub struct EditionStatus {
     pub task_status: String,
     pub task_percent: f64,
     pub task_stage: String,
+    /// 插件宿主（VS Code / 兼容的 VS 2022）是否就绪；非插件恒为 true
+    pub host_ready: bool,
+    pub host_info: String,
+    /// Visual Studio 插件可选实例列表（含每个实例是否兼容）
+    pub vs_instances: Vec<plugins::VsInstanceOption>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -224,6 +230,26 @@ fn build_inspect(home: &Path, data_dir: &Path, app_id: &str, edition_id: Option<
             },
         };
 
+        let (host_ready, host_info, vs_instances) = match &ed.method {
+            MethodKind::VsCodeExt { .. } => match plugins::locate_code_cmd(home) {
+                Some(cc) => (true, format!("宿主已就绪：Visual Studio Code（{}）", cc.display()), Vec::new()),
+                None => (false, "未检测到 Visual Studio Code 命令行（code.cmd）。请先安装 Visual Studio Code 后再安装此插件。".to_string(), Vec::new()),
+            },
+            MethodKind::VsExt { max_vs_major, .. } => {
+                let opts = plugins::vs_host_options(*max_vs_major);
+                let compat_n = opts.iter().filter(|o| o.compatible).count();
+                if compat_n > 0 {
+                    let txt = format!("已检测到 {compat_n} 个兼容的 Visual Studio 2022（17.x）实例（共 {} 个 VS 实例）。安装/卸载前请关闭 Visual Studio。", opts.len());
+                    (true, txt, opts)
+                } else if opts.is_empty() {
+                    (false, "未检测到 Visual Studio 实例。此插件仅支持 Visual Studio 2022（17.x），且不支持在 VS Code 中安装。".to_string(), opts)
+                } else {
+                    (false, "检测到 Visual Studio 实例但均不兼容（本插件仅支持 Visual Studio 2022 17.x，不支持 VS 2026）。可选兼容项已禁用。".to_string(), opts)
+                }
+            }
+            _ => (true, String::new(), Vec::new()),
+        };
+
         out.push(EditionStatus {
             id: ed.id.to_string(),
             label: ed.label.to_string(),
@@ -241,6 +267,9 @@ fn build_inspect(home: &Path, data_dir: &Path, app_id: &str, edition_id: Option<
             task_status: t_status,
             task_percent: t_pct,
             task_stage: t_stage,
+            host_ready,
+            host_info,
+            vs_instances,
         });
     }
     Ok(InspectResult { app_id: app_id.to_string(), name: crate::adapters::display_name(app_id), editions: out })
@@ -257,7 +286,42 @@ pub fn start_task_inner(
     mode: String,
     mirror: bool,
 ) -> Result<ToolTaskSnapshot, String> {
+    start_task_with_opts(home, data_dir, app_id, edition_id, dir_input, mode, mirror, None)
+}
+
+pub fn start_task_with_opts(
+    home: PathBuf,
+    data_dir: PathBuf,
+    app_id: String,
+    edition_id: String,
+    dir_input: String,
+    mode: String,
+    mirror: bool,
+    instance_id: Option<String>,
+) -> Result<ToolTaskSnapshot, String> {
     let ed = find_edition(&app_id, &edition_id).ok_or_else(|| format!("未知应用或版本选项：{app_id} / {edition_id}"))?;
+    match &ed.method {
+        MethodKind::VsCodeExt { .. } => {
+            if plugins::locate_code_cmd(&home).is_none() {
+                return Err("未检测到 Visual Studio Code 命令行（code.cmd），请先安装 VS Code。".into());
+            }
+        }
+        MethodKind::VsExt { max_vs_major, .. } => {
+            if plugins::is_devenv_running() {
+                return Err("检测到 Visual Studio 正在运行（devenv.exe），请先完全关闭 Visual Studio 后再安装/更新此插件。".into());
+            }
+            let insts = plugins::list_vs_instances();
+            if let Some(iid) = instance_id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                let inst = insts.iter().find(|i| i.instance_id == iid).ok_or_else(|| format!("未找到所选 Visual Studio 实例（{iid}），请刷新后重试"))?;
+                if !plugins::vs_is_compatible(&inst.version, *max_vs_major) {
+                    return Err(format!("所选「{}」不兼容：{}", inst.display_name, plugins::vs_incompat_note(&inst.version, *max_vs_major)));
+                }
+            } else if !insts.iter().any(|i| plugins::vs_is_compatible(&i.version, *max_vs_major)) {
+                return Err("未检测到兼容的 Visual Studio 2022（17.x）实例，本插件不支持 VS 2026 或其他版本。".into());
+            }
+        }
+        _ => {}
+    }
     let install_root = if ed.supports_custom_dir {
         if dir_input.trim().is_empty() {
             default_dir_for(&home, &app_id, &ed)
@@ -265,8 +329,13 @@ pub fn start_task_inner(
             expand_dir_path(&dir_input, &home)?
         }
     } else {
-        // MSIX 系统目录管理：空目录
+        // 插件（装到宿主扩展目录）或 MSIX 系统目录管理：空目录
         PathBuf::new()
+    };
+    let initial_place = match &ed.method {
+        MethodKind::VsCodeExt { .. } => "VS Code 扩展目录".to_string(),
+        MethodKind::VsExt { .. } => "Visual Studio 扩展目录".to_string(),
+        _ => "Windows 系统应用目录".to_string(),
     };
 
     let key = task_key(&app_id, &edition_id);
@@ -295,7 +364,7 @@ pub fn start_task_inner(
         error: None,
         version_before: String::new(),
         version_after: String::new(),
-        install_dir: if install_root.as_os_str().is_empty() { "Windows 系统应用目录".into() } else { install_root.to_string_lossy().to_string() },
+        install_dir: if install_root.as_os_str().is_empty() { initial_place } else { install_root.to_string_lossy().to_string() },
         started_at: now_ms(),
         finished_at: None,
     };
@@ -355,6 +424,7 @@ pub fn start_task_inner(
             mirror,
             log: &log_fn,
             progress: &progress_fn,
+            instance_id: instance_id.clone(),
             tmp_dir: &tmp_dir,
         };
         let result = execute_install(&ctx, &app_id, &ed);
@@ -364,18 +434,26 @@ pub fn start_task_inner(
 
         match result {
             Ok((ver_from_exec, bin_path)) => {
-                // 安装后再探测一次实际版本（桌面应用以文件/注册表版本为准，但避免把不一致的编号当失败）
+                // 安装后再探测一次实际版本与真实安装目录（插件目录取宿主扩展目录而非空 install_root）
                 let mut after_ver = ver_from_exec.clone();
-                if !install_root.as_os_str().is_empty() || matches!(ed.method, MethodKind::WingetMsix { .. }) {
-                    let mut cache = DetectCache::new();
-                    let loc = cache.detect_local(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) });
-                    if loc.installed {
-                        if !loc.version.is_empty() && (after_ver.is_empty() || matches!(ed.method, MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip)) {
-                            // NSIS/Inno 的 PackageVersion 与软件内部 DisplayVersion 有时不同（如 CodeBuddy），本地版本以 DisplayVersion 为准
-                            after_ver = loc.version;
-                        }
+                let mut after_dir = if install_root.as_os_str().is_empty() { String::new() } else { install_root.to_string_lossy().to_string() };
+                let mut cache = DetectCache::new();
+                let loc = cache.detect_local(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) });
+                if loc.installed {
+                    if !loc.install_dir.is_empty() {
+                        after_dir = loc.install_dir.clone();
+                    }
+                    if !loc.version.is_empty()
+                        && (after_ver.is_empty()
+                            || matches!(ed.method,
+                                MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop
+                                | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip | MethodKind::OpenCodeDesktop
+                                | MethodKind::QoderCnInno | MethodKind::VsCodeExt { .. } | MethodKind::VsExt { .. }))
+                    {
+                        after_ver = loc.version;
                     }
                 }
+                let rec_dir = if !after_dir.is_empty() { after_dir.clone() } else { "系统目录".into() };
                 save_record(
                     &data_dir,
                     InstallRecord {
@@ -383,15 +461,19 @@ pub fn start_task_inner(
                         edition_id: edition_id.clone(),
                         method: ed.method_label.to_string(),
                         version: after_ver.clone(),
-                        install_dir: if install_root.as_os_str().is_empty() { "系统目录".into() } else { install_root.to_string_lossy().to_string() },
+                        install_dir: rec_dir,
                         bin_path: bin_path.clone(),
                         updated_at: now_ms(),
                     },
                 );
+                let item_label = if ed.kind == "plugin" { "插件目录" } else if ed.kind == "desktop" { "安装位置" } else { "可执行文件" };
                 update_task(&tid, |t| {
                     t.status = "done".into();
                     t.percent = 100.0;
                     t.stage = "完成".into();
+                    if !after_dir.is_empty() {
+                        t.install_dir = after_dir;
+                    }
                     if !after_ver.is_empty() {
                         t.version_after = after_ver;
                     } else {
@@ -400,7 +482,7 @@ pub fn start_task_inner(
                     t.finished_at = Some(now_ms());
                     t.logs.push("✔ 安装完成".to_string());
                     if !bin_path.is_empty() {
-                        t.logs.push(format!("可执行文件：{bin_path}"));
+                        t.logs.push(format!("{item_label}：{bin_path}"));
                     }
                 });
             }
@@ -594,8 +676,9 @@ pub fn start_tool_install(
     dir: Option<String>,
     mode: Option<String>,
     mirror: Option<bool>,
+    instance_id: Option<String>,
 ) -> Result<ToolTaskSnapshot, String> {
-    start_task_inner(
+    start_task_with_opts(
         state.home.clone(),
         state.data_dir.clone(),
         app_id,
@@ -603,6 +686,7 @@ pub fn start_tool_install(
         dir.unwrap_or_default(),
         mode.unwrap_or_else(|| "install".into()),
         mirror.unwrap_or(false),
+        instance_id,
     )
 }
 

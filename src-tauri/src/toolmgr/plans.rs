@@ -26,13 +26,18 @@ pub enum MethodKind {
     AntigravityDesktop,
     ZcodeDesktop,
     CcswitchZip,
+    VsCodeExt { ext_id: &'static str },
+    VsExt { item_id: &'static str, vsix_id: &'static str, max_vs_major: u32 },
+    CodebuddyNative,
+    OpenCodeDesktop,
+    QoderCnInno,
 }
 
 #[derive(Clone, Debug)]
 pub struct EditionSpec {
     pub id: &'static str,
     pub label: &'static str,
-    pub kind: &'static str, // "cli" | "desktop"
+    pub kind: &'static str, // "cli" | "desktop" | "plugin"
     pub method: MethodKind,
     pub method_label: &'static str,
     pub supports_custom_dir: bool,
@@ -55,19 +60,33 @@ pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
         id, label, kind, method, method_label, supports_custom_dir, bin_name, bin_subdir, large_download, note,
     };
     match app_id {
-        "claude_code" => vec![e("cli", "Claude Code CLI", "cli", MethodKind::ClaudeNative, "官方原生二进制（免 Node）", true, "claude", "", false, "直接下载官方 claude.exe，写入目录并加入用户 PATH。")],
+        "claude_code" => vec![
+            e("cli", "Claude Code CLI", "cli", MethodKind::ClaudeNative, "官方原生二进制（免 Node）", true, "claude", "", false, "直接下载官方 claude.exe，写入目录并加入用户 PATH。"),
+            e("vscode_ext", "Claude Code VS Code 插件", "plugin", MethodKind::VsCodeExt { ext_id: "anthropic.claude-code" }, "VS Marketplace 官方扩展", false, "", "", false, "安装官方 anthropic.claude-code 扩展到本机 Visual Studio Code。与 Claude Code CLI 共用 ~/.claude/settings.json，支持第三方接口地址。"),
+        ],
         "claude_desktop" => vec![e("desktop", "Claude 桌面版", "desktop", MethodKind::WingetMsix { pkg_id: "Anthropic.Claude" }, "官方 MSIX 包", false, "", "", false, "MSIX 由 Windows 统一安装到系统应用目录，不支持自定义安装目录。")],
         "codex" => vec![
             e("cli", "Codex CLI（命令行）", "cli", MethodKind::CodexZip, "官方 GitHub 二进制包（免 Node）", true, "codex", "", false, "下载官方 codex.exe 压缩包并解压到所选目录，自动校验并加入 PATH。"),
             e("desktop", "Codex 桌面版（ChatGPT 应用）", "desktop", MethodKind::WingetMsix { pkg_id: "OpenAI.ChatGPT" }, "官方 MSIX 包", false, "", "", true, "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。"),
+            e("vscode_ext", "Codex VS Code 插件", "plugin", MethodKind::VsCodeExt { ext_id: "openai.chatgpt" }, "VS Marketplace 官方扩展", false, "", "", false, "安装 OpenAI 官方 Codex VS Code 扩展（openai.chatgpt），配置与 Codex CLI 共用 ~/.codex/config.toml 与 auth.json。"),
         ],
-        "opencode" => vec![e("cli", "OpenCode CLI", "cli", MethodKind::OpencodeZip, "官方二进制压缩包（免 Node）", true, "opencode", "", false, "默认安装官方稳定 1.x 最新版，解压 opencode.exe 到所选目录。")],
+        "opencode" => vec![
+            e("cli", "OpenCode CLI", "cli", MethodKind::OpencodeZip, "官方二进制压缩包（免 Node）", true, "opencode", "", false, "默认安装官方稳定 1.x 最新版，解压 opencode.exe 到所选目录。"),
+            e("desktop", "OpenCode 桌面版", "desktop", MethodKind::OpenCodeDesktop, "官方桌面版安装包", true, "", "", true, "OpenCode 官方桌面应用（与 CLI 共用 ~/.config/opencode/opencode.json 配置）。安装包约 166 MB，静默安装并支持自定义目录。"),
+            e("vscode_ext", "OpenCode VS Code 插件", "plugin", MethodKind::VsCodeExt { ext_id: "sst-dev.opencode" }, "VS Marketplace 官方扩展", false, "", "", false, "安装 sst-dev.opencode 扩展到 VS Code（开源），在编辑器内使用 OpenCode，供应商与 Key 共用 ~/.config/opencode/opencode.json。"),
+        ],
         "ccswitch" => vec![e("desktop", "CC Switch 桌面版", "desktop", MethodKind::CcswitchZip, "官方便携版 ZIP（原地覆盖更新）", true, "cc-switch", "", false, "便携版直接解压覆盖到目标目录，保留原有配置与数据。")],
-        "gemini_cli" => vec![e("cli", "Gemini CLI", "cli", np("@google/gemini-cli", "gemini", &[]), "官方 npm 包", true, "gemini", "", false, "通过 npm 全局安装到所选目录；若电脑未装 Node，会自动准备内置便携 Node 22。")],
+        "gemini_cli" => vec![
+            e("cli", "Gemini CLI", "cli", np("@google/gemini-cli", "gemini", &[]), "官方 npm 包", true, "gemini", "", false, "通过 npm 全局安装到所选目录；若电脑未装 Node，会自动准备内置便携 Node 22。"),
+            e("vscode_ext", "Gemini CLI Companion 插件", "plugin", MethodKind::VsCodeExt { ext_id: "Google.gemini-cli-vscode-ide-companion" }, "VS Marketplace 官方扩展", false, "", "", false, "Gemini CLI 官方 VS Code 伴侣插件（IDE Companion），模型与 Key 走 ~/.gemini/.env。插件底层调用 Gemini CLI，建议同时安装「Gemini CLI」卡片。"),
+        ],
         "workbuddy" => vec![e("desktop", "WorkBuddy 桌面版", "desktop", MethodKind::WingetNsis { pkg_id: "Tencent.WorkBuddy" }, "官方 NSIS 安装包", true, "", "", false, "NSIS 静默安装（/S），支持自定义目录。若正在运行 WorkBuddy 请先关闭。")],
         "codebuddy" => vec![
             e("cli", "CodeBuddy CLI（命令行）", "cli", np("@tencent-ai/codebuddy-code", "codebuddy", &["--ignore-scripts=false", "--include=optional"]), "官方 npm 包（内置 Node 兜底）", true, "codebuddy", "", false, "安装 CodeBuddy Code 命令行（codebuddy / cbc），写入所选目录并加入 PATH。"),
             e("desktop", "CodeBuddy 桌面 IDE", "desktop", MethodKind::WingetInno { pkg_id: "Tencent.CodeBuddy" }, "官方 Inno 安装包", true, "", "", false, "Inno 完全静默安装（/VERYSILENT），支持自定义目录。"),
+            e("vscode_ext", "CodeBuddy VS Code 插件", "plugin", MethodKind::VsCodeExt { ext_id: "Tencent-Cloud.coding-copilot" }, "VS Marketplace 官方扩展", false, "", "", false, "安装官方 VS Code 扩展（商店内名称 Tencent Cloud WorkBuddy Code），安装目录固定为 VS Code 扩展目录。国内/国际站共用扩展包，在插件登录页选站点。配置写入 ~/.codebuddy/models.json（若插件实际使用 ~/.codebuddycn，可在自定义规则改路径）。"),
+            e("vs_ext", "CodeBuddy Visual Studio 插件", "plugin", MethodKind::VsExt { item_id: "Tencent-Cloud.coding-copilot-vs", vsix_id: "TencentCloudAICodeAssistant.4cc90f7d-6c9c-422e-ba3b-b6762be1e43b", max_vs_major: 17 }, "VSIX 官方扩展（仅 VS 2022）", false, "", "", false, "仅支持 Visual Studio 2022（17.x），不支持 VS 2026（18.x）！安装与卸载前请完全关闭 Visual Studio 窗口。该插件仅支持在 VS 内登录腾讯云官方账号，不支持写入第三方 Key / 接口地址。"),
+            e("cli_native", "CodeBuddy CLI 原生版", "cli", MethodKind::CodebuddyNative, "官方原生二进制（免 Node，Beta）", true, "codebuddy", "", false, "免 Node 原生可执行文件，下载官方 ZIP 并校验 SHA256 后解压 codebuddy.exe 到独立目录（默认 %LOCALAPPDATA%\\codebuddy\\bin）。与 npm 版目录完全分开；若两者同时安装，codebuddy 命令以 PATH 靠前目录为准。"),
         ],
         "openclaw" => vec![e("cli", "OpenClaw CLI", "cli", np("openclaw", "openclaw", &["--ignore-scripts=false"]), "官方 npm 包", true, "openclaw", "", false, "npm 包体积较大且含原生依赖，安装时间可能较长。")],
         "hermes" => vec![e("cli", "Hermes Agent CLI", "cli", MethodKind::HermesScript, "官方安装脚本（静默参数）", true, "hermes", "bin", false, "使用官方 install.ps1，跳过浏览器与后台常驻服务，静默完成安装。")],
@@ -75,12 +94,14 @@ pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
         "kimi" => vec![
             e("cli", "Kimi Code CLI（命令行）", "cli", MethodKind::KimiExe, "官方原生二进制（免 Node）", true, "kimi", "", false, "下载官方 kimi-code Windows 二进制并校验 SHA256，生成 kimi.exe。"),
             e("desktop", "Kimi Code 桌面版", "desktop", MethodKind::WingetNsis { pkg_id: "MoonshotAI.KimiCodeDesktop" }, "官方 NSIS 安装包", true, "", "", false, "Kimi Code 桌面 IDE（NSIS 静默安装）。注：本工具的配置写入主要面向 CLI 的 ~/.kimi-code/config.toml。"),
+            e("vscode_ext", "Kimi Code VS Code 插件", "plugin", MethodKind::VsCodeExt { ext_id: "moonshot-ai.kimi-code" }, "VS Marketplace 官方扩展", false, "", "", false, "安装 moonshot-ai.kimi-code 扩展；模型与接口地址由底层 kimi CLI 的 ~/.kimi-code/config.toml 提供，建议同时安装 Kimi Code CLI。"),
         ],
         "zcode" => vec![e("desktop", "ZCode 桌面版", "desktop", MethodKind::ZcodeDesktop, "官方 NSIS 安装包", true, "", "", false, "从 Z.ai 官方安装页解析最新桌面安装包并静默安装。")],
         "qoder" => vec![
             e("cli", "Qoder CLI 国际版", "cli", np("@qoder-ai/qodercli", "qodercli", &[]), "官方 npm 包", true, "qodercli", "", false, "国际版命令行（qodercli / qoder），读取 ~/.qoder 配置。"),
             e("cli_cn", "Qoder CLI 国内版", "cli", np("@qodercn-ai/qoderclicn", "qoderclicn", &[]), "官方 npm 包", true, "qoderclicn", "", false, "国内版命令行（qoderclicn / qodercn），读取 ~/.qoder-cn 配置。"),
             e("desktop", "Qoder IDE 桌面版", "desktop", MethodKind::WingetInno { pkg_id: "Alibaba.QoderIDE" }, "官方 Inno 安装包", true, "", "", false, "Qoder IDE 图形桌面端（Inno 静默安装）。注：本工具的配置写入面向 Qoder CLI 的 settings.json。"),
+            e("desktop_cn", "Qoder CN IDE 国内桌面版", "desktop", MethodKind::QoderCnInno, "官方 Inno 安装包（国内站）", true, "", "", true, "Qoder CN IDE 国内桌面版（官网国内直链约 215 MB，Inno 静默安装，与国际版桌面版互不影响）。写入 ~/.qoder-cn/settings.json；若桌面端模型下拉未出现，可在「设置 → 模型 → 添加模型」手动添加自定义接口。"),
         ],
         "grok_build" => vec![e("cli", "Grok Build CLI", "cli", np("@xai-official/grok", "grok", &["--ignore-scripts=false", "--include=optional", "--allow-scripts=@xai-official/grok"]), "官方 npm 包", true, "grok", "", false, "通过 npm 官方包安装，自动拉取 Windows 预编译二进制。")],
         "dsh" => vec![e("cli", "DeepSeek DSH CLI", "cli", np("@deepseek-ai/dsh", "dsh", &["--engine-strict", "--ignore-scripts=false", "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"]), "官方 npm 包", true, "dsh", "", false, "通过 npm 安装并允许必要原生模块构建脚本运行。")],
@@ -167,7 +188,10 @@ pub fn default_dir_for(home: &Path, app_id: &str, ed: &EditionSpec) -> PathBuf {
         (MethodKind::CcswitchZip, _, _) => la_prog.join("CC Switch"),
         (MethodKind::AntigravityDesktop, _, _) => la_prog.join("antigravity"),
         (MethodKind::ZcodeDesktop, _, _) => la_prog.join("ZCode"),
-        (MethodKind::WingetMsix { .. }, _, _) => PathBuf::from(""),
+        (MethodKind::CodebuddyNative, _, _) => local.join("codebuddy/bin"),
+        (MethodKind::OpenCodeDesktop, _, _) => la_prog.join("OpenCode"),
+        (MethodKind::QoderCnInno, _, _) => la_prog.join("Qoder CN IDE"),
+        (MethodKind::WingetMsix { .. }, _, _) | (MethodKind::VsCodeExt { .. }, _, _) | (MethodKind::VsExt { .. }, _, _) => PathBuf::new(),
         _ => la_prog.join(ed.label.replace(' ', "")),
     }
 }
@@ -201,6 +225,26 @@ pub fn find_bin_on_path(bin_name: &str, home: &Path) -> Option<PathBuf> {
     }
     for d in dirs {
         for ext in ["exe", "cmd", "bat"] {
+            let p = d.join(format!("{bin_name}.{ext}"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn find_npm_shim_on_path(bin_name: &str, home: &Path) -> Option<PathBuf> {
+    let eff = current_effective_path(home);
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    for d in eff.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(d);
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    for d in dirs {
+        for ext in ["cmd", "bat", "ps1"] {
             let p = d.join(format!("{bin_name}.{ext}"));
             if p.is_file() {
                 return Some(p);
@@ -458,6 +502,17 @@ pub fn fetch_latest_version(_home: &Path, app_id: &str, ed: &EditionSpec, mirror
             let v: Value = serde_json::from_str(&txt).map_err(|e| format!("解析 CC Switch 更新信息失败：{e}"))?;
             Ok(v.get("version").and_then(|x| x.as_str()).map(|s| s.trim_start_matches('v').to_string()))
         }
+        MethodKind::VsCodeExt { ext_id } => {
+            let (ver, _) = super::plugins::fetch_vs_marketplace_ext(ext_id)?;
+            Ok(if ver.is_empty() { None } else { Some(ver) })
+        }
+        MethodKind::VsExt { item_id, .. } => {
+            let (ver, _) = super::plugins::fetch_vs_marketplace_ext(item_id)?;
+            Ok(if ver.is_empty() { None } else { Some(ver) })
+        }
+        MethodKind::CodebuddyNative => Ok(Some(super::plugins::fetch_codebuddy_native_version()?)),
+        MethodKind::OpenCodeDesktop => Ok(super::plugins::fetch_opencode_desktop_version()),
+        MethodKind::QoderCnInno => Ok(None), // 官方固定最新直链，无公开版本号接口，更新时原地拉取最新安装包
     }
 }
 
@@ -592,8 +647,8 @@ pub fn dir_from_reg_entry(r: &RegApp) -> Option<PathBuf> {
     None
 }
 
-/// 桌面应用在注册表卸载项中的匹配规则（返回 true 表示属于该桌面应用）。
-pub fn desktop_reg_matches(app_id: &str, display_name: &str, uninstall_string: &str) -> bool {
+/// 桌面应用在注册表卸载项中的匹配规则（edition_id 用于隔离国内版/国际版等并列桌面版本）。
+pub fn desktop_reg_matches(app_id: &str, edition_id: &str, display_name: &str, uninstall_string: &str) -> bool {
     let dn = display_name.to_ascii_lowercase();
     let us = uninstall_string.to_ascii_lowercase();
     match app_id {
@@ -601,7 +656,16 @@ pub fn desktop_reg_matches(app_id: &str, display_name: &str, uninstall_string: &
         "agy" => dn.contains("antigravity"),
         "zcode" => dn.contains("zcode"),
         "codebuddy" => (dn.starts_with("codebuddy") || us.contains("codebuddy")) && !dn.contains("cli") && !us.contains("codebuddy-cli"),
-        "qoder" => (dn.starts_with("qoder") || us.contains("qoder")) && !dn.contains("cli") && !us.contains("qodercli"),
+        "qoder" => {
+            let base = (dn.starts_with("qoder") || us.contains("qoder")) && !dn.contains("cli") && !us.contains("qodercli");
+            let is_cn = dn.contains("qoder cn") || dn.contains("qodercn");
+            if edition_id == "desktop_cn" {
+                base && is_cn
+            } else {
+                base && !is_cn
+            }
+        }
+        "opencode" => edition_id == "desktop" && (dn == "opencode" || dn.starts_with("opencode ")) && !dn.contains("cli"),
         "kimi" => dn.contains("kimi code") || dn.contains("kimicode") || us.contains("kimicode"),
         _ => false,
     }
@@ -725,15 +789,41 @@ impl DetectCache {
                 }
                 return LocalInstall::default();
             }
-            MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop => {
+            MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno => {
                 for r in &self.reg_apps {
-                    if desktop_reg_matches(app_id, &r.display_name, &r.uninstall_string) {
+                    if desktop_reg_matches(app_id, ed.id, &r.display_name, &r.uninstall_string) {
                         let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
                         return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
                     }
                 }
-                // 兜底：默认目录下是否有对应安装痕迹（仅 NSIS/Inno 且有已知目录）
                 let _ = recorded_dirs;
+                return LocalInstall::default();
+            }
+            MethodKind::OpenCodeDesktop => {
+                return super::plugins::find_opencode_desktop_local(&self.reg_apps, recorded_dirs, &default_dir_for(home, app_id, ed));
+            }
+            MethodKind::VsCodeExt { ext_id } => {
+                if let Some((dir, ver)) = super::plugins::find_vscode_ext_local(home, ext_id) {
+                    return LocalInstall { installed: true, version: ver, install_dir: dir.to_string_lossy().to_string() };
+                }
+                return LocalInstall::default();
+            }
+            MethodKind::VsExt { vsix_id, .. } => {
+                let vs_insts = super::plugins::list_vs_instances();
+                if let Some((dir, ver)) = super::plugins::find_vs_ext_local(&local_appdata(home), &vs_insts, vsix_id) {
+                    return LocalInstall { installed: true, version: ver, install_dir: dir.to_string_lossy().to_string() };
+                }
+                return LocalInstall::default();
+            }
+            MethodKind::CodebuddyNative => {
+                // 原生版绝不走 PATH，避免与 npm 版或同名脚本混淆
+                if let Some((dir, ver)) = super::plugins::find_codebuddy_native_local(home, recorded_dirs) {
+                    let exe = dir.join("codebuddy.exe");
+                    let version = if probe_version {
+                        query_bin_version(&exe, home).or_else(|| if ver.is_empty() { None } else { Some(ver) }).unwrap_or_default()
+                    } else { ver };
+                    return LocalInstall { installed: true, version, install_dir: dir.to_string_lossy().to_string() };
+                }
                 return LocalInstall::default();
             }
             MethodKind::CcswitchZip => {
@@ -767,7 +857,20 @@ impl DetectCache {
                 return LocalInstall::default();
             }
             _ => {
-                // CLI：依次查记录目录、默认目录、PATH
+                // CLI：依次查记录目录、默认目录、PATH；npm 版额外校验确实是 npm 布局而非原生 .exe 同名文件
+                let is_npm = matches!(ed.method, MethodKind::Npm { .. });
+                let npm_pkg_ok = |b: &Path, root: &Path| -> bool {
+                    if !is_npm {
+                        return true;
+                    }
+                    if let MethodKind::Npm { pkg, .. } = &ed.method {
+                        if root.join("node_modules").join(pkg).is_dir() {
+                            return true;
+                        }
+                    }
+                    let ext = b.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                    ext == "cmd" || ext == "bat" || ext == "ps1"
+                };
                 let mut dirs: Vec<PathBuf> = recorded_dirs.to_vec();
                 let def_dir = default_dir_for(home, app_id, ed);
                 if !dirs.iter().any(|x| x == &def_dir) {
@@ -777,15 +880,23 @@ impl DetectCache {
                 let mut found_root: Option<PathBuf> = None;
                 for d in &dirs {
                     if let Some(b) = find_bin_in_dir(d, ed.bin_subdir, ed.bin_name) {
-                        found_root = Some(install_root_from_bin(&b, ed.bin_subdir));
-                        found_bin = Some(b);
-                        break;
+                        let root = install_root_from_bin(&b, ed.bin_subdir);
+                        if npm_pkg_ok(&b, &root) {
+                            found_root = Some(root);
+                            found_bin = Some(b);
+                            break;
+                        }
                     }
                 }
                 if found_bin.is_none() {
-                    if let Some(b) = find_bin_on_path(ed.bin_name, home) {
-                        found_root = Some(install_root_from_bin(&b, ed.bin_subdir));
-                        found_bin = Some(b);
+                    // PATH 上可能既有原生 .exe 又有 .cmd，find_bin_on_path 按 exe/cmd/bat 顺序查找，此处对 npm 显式再查一次 .cmd
+                    let b_opt = if is_npm { find_npm_shim_on_path(ed.bin_name, home) } else { find_bin_on_path(ed.bin_name, home) };
+                    if let Some(b) = b_opt {
+                        let root = install_root_from_bin(&b, ed.bin_subdir);
+                        if npm_pkg_ok(&b, &root) {
+                            found_root = Some(root);
+                            found_bin = Some(b);
+                        }
                     }
                 }
                 let Some(bin) = found_bin else { return LocalInstall::default() };
@@ -1024,8 +1135,9 @@ fn fetch_node22_version(mirror: bool) -> String {
 pub struct ExecCtx<'a> {
     pub home: &'a Path,
     pub data_dir: &'a Path,
-    pub dir: PathBuf,           // 目标安装目录（MSIX 时为空）
+    pub dir: PathBuf,           // 目标安装目录（插件与系统托管时为空）
     pub mirror: bool,
+    pub instance_id: Option<String>, // VS 插件安装的目标 Visual Studio 实例 ID
     pub log: &'a dyn Fn(&str),
     pub progress: &'a dyn Fn(&str, f64, u64, Option<u64>),
     pub tmp_dir: &'a Path,
@@ -1063,7 +1175,7 @@ fn exec_nsis(installer: &Path, dir: &Path, scope: &str, ctx: &ExecCtx) -> Result
     Ok(())
 }
 
-fn exec_inno(installer: &Path, dir: &Path, ctx: &ExecCtx) -> Result<(), String> {
+pub(super) fn exec_inno(installer: &Path, dir: &Path, ctx: &ExecCtx) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("创建安装目录失败 {}：{e}", dir.display()))?;
     let args: Vec<String> = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS"]
         .iter()
@@ -1382,6 +1494,11 @@ pub fn execute_install(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec) -> Result<
             ensure_desktop_shortcut(&exe, "CC Switch", ctx.home, ctx.log);
             Ok((ver, exe.to_string_lossy().to_string()))
         }
+        MethodKind::VsCodeExt { ext_id } => super::plugins::install_vscode_ext(ctx, ext_id),
+        MethodKind::VsExt { item_id, vsix_id, max_vs_major } => super::plugins::install_vs_ext(ctx, item_id, vsix_id, *max_vs_major),
+        MethodKind::CodebuddyNative => super::plugins::install_codebuddy_native(ctx),
+        MethodKind::OpenCodeDesktop => super::plugins::install_opencode_desktop(ctx),
+        MethodKind::QoderCnInno => super::plugins::install_qoder_cn_ide(ctx),
     }
 }
 

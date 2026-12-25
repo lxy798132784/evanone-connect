@@ -336,7 +336,9 @@ fn do_apply(state: &AppState, key: String, settings: Settings, targets: Vec<Stri
                 });
             }
             None => {
-                let msg = if written == 0 {
+                let msg = if written == 0 && plan.files.is_empty() {
+                    "未写入任何配置文件（该客户端仅支持官方账号登录，详见下方说明）。".to_string()
+                } else if written == 0 {
                     "配置已经是目标状态，无需修改。".to_string()
                 } else {
                     format!("已写入 {written} 处配置。")

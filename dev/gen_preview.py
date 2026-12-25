@@ -1,5 +1,5 @@
 """生成自包含的界面预览页（模拟 Tauri 后端），用于无头浏览器截图检查 UI。
-直接从后端 CATALOG 与 presets.rs 解析 26 张卡片与 20 套供应商模板，保证 mock 与真实数据一致。
+直接从后端 CATALOG 与 presets.rs 解析 36 张卡片与 20 套供应商模板，保证 mock 与真实数据一致。
 用法：python dev/gen_preview.py  → 产出 dev/preview-*.html
 """
 import base64
@@ -122,7 +122,7 @@ def load_catalog():
             "kind": kind, "badge": badge, "app_id": app_id, "edition_id": edition_id,
             "logo": logo, "install_dir": install_dir,
         })
-    assert len(out) == 26, len(out)
+    assert len(out) == 36, len(out)
     return out
 
 
@@ -161,13 +161,20 @@ def e(id, label, kind, method_label, supports_custom_dir, default_dir, large_dow
 
 PROG = "C:\\Users\\19635\\AppData\\Local\\Programs\\"
 EDITION_SPECS = {
-    "claude_code": [e("cli", "Claude Code CLI", "cli", "官方原生二进制（免 Node）", True, "C:\\Users\\19635\\.local\\bin", False, "直接下载官方 claude.exe，写入目录并加入用户 PATH。")],
+    "claude_code": [
+        e("cli", "Claude Code CLI", "cli", "官方原生二进制（免 Node）", True, "C:\\Users\\19635\\.local\\bin", False, "直接下载官方 claude.exe，写入目录并加入用户 PATH。"),
+        e("vscode_ext", "Claude Code VS Code 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "安装官方 anthropic.claude-code 扩展到 VS Code，与 CLI 共用 ~/.claude/settings.json。"),
+    ],
     "claude_desktop": [e("desktop", "Claude 桌面版", "desktop", "官方 MSIX 包", False, "", False, "MSIX 由 Windows 统一安装到系统应用目录，不支持自定义目录。")],
     "codex": [
         e("cli", "Codex CLI（命令行）", "cli", "官方 GitHub 二进制包（免 Node）", True, PROG + "OpenAI\\Codex\\bin", False, "下载官方 codex.exe 压缩包并解压到所选目录，自动校验并加入 PATH。"),
         e("desktop", "Codex 桌面版（ChatGPT 应用）", "desktop", "官方 MSIX 包", False, "", True, "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。"),
+        e("vscode_ext", "Codex VS Code 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "安装官方 openai.chatgpt 扩展，共用 ~/.codex/config.toml 与 auth.json。"),
     ],
-    "gemini_cli": [e("cli", "Gemini CLI", "cli", "官方 npm 包", True, PROG + "Gemini CLI", False, "通过 npm 全局安装到所选目录；若电脑未装 Node，会自动准备内置便携 Node 22。")],
+    "gemini_cli": [
+        e("cli", "Gemini CLI", "cli", "官方 npm 包", True, PROG + "Gemini CLI", False, "通过 npm 全局安装到所选目录；若电脑未装 Node，会自动准备内置便携 Node 22。"),
+        e("vscode_ext", "Gemini CLI Companion 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "Gemini CLI 官方伴侣插件，配置走 ~/.gemini/.env。"),
+    ],
     "agy": [
         e("cli", "Antigravity CLI（命令行）", "cli", "官方原生二进制（SHA512 校验）", True, "C:\\Users\\19635\\AppData\\Local\\agy\\bin", False, "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512，写入所选目录。"),
         e("desktop", "Antigravity 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "antigravity", True, "Antigravity 桌面 IDE（安装包较大），NSIS 静默安装并支持自定义目录。"),
@@ -175,23 +182,32 @@ EDITION_SPECS = {
     "kimi": [
         e("cli", "Kimi Code CLI（命令行）", "cli", "官方原生二进制（免 Node）", True, "C:\\Users\\19635\\.kimi-code\\bin", False, "下载官方 kimi-code Windows 二进制并校验 SHA256。"),
         e("desktop", "Kimi Code 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "KimiCode桌面版", False, "Kimi Code 桌面 IDE（NSIS 静默安装）。"),
+        e("vscode_ext", "Kimi Code VS Code 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "模型与接口地址由底层 kimi CLI 的 ~/.kimi-code/config.toml 提供。"),
     ],
     "codebuddy": [
         e("cli", "CodeBuddy CLI（命令行）", "cli", "官方 npm 包（内置 Node 兜底）", True, PROG + "CodeBuddy CLI", False, "安装 CodeBuddy Code 命令行（codebuddy / cbc）。"),
         e("desktop", "CodeBuddy 桌面 IDE", "desktop", "官方 Inno 安装包", True, PROG + "CodeBuddy桌面IDE", False, "Inno 完全静默安装（/VERYSILENT），支持自定义目录。"),
+        e("vscode_ext", "CodeBuddy VS Code 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "安装官方 VS Code 扩展，写 ~/.codebuddy/models.json。"),
+        e("vs_ext", "CodeBuddy Visual Studio 插件", "plugin", "VSIX 官方扩展（仅 VS 2022）", False, "", False, "仅支持 Visual Studio 2022（17.x），不支持 VS 2026。安装/卸载前请关闭 Visual Studio。仅支持插件内登录腾讯云官方账号。"),
+        e("cli_native", "CodeBuddy CLI 原生版", "cli", "官方原生二进制（免 Node，Beta）", True, "C:\\Users\\19635\\AppData\\Local\\codebuddy\\bin", False, "免 Node 原生可执行文件，与 npm 版目录分开。"),
     ],
     "workbuddy": [e("desktop", "WorkBuddy 桌面版", "desktop", "官方 NSIS 安装包", True, PROG + "WorkBuddy桌面版", False, "NSIS 静默安装（/S），支持自定义目录。")],
     "qoder": [
         e("cli", "Qoder CLI 国际版", "cli", "官方 npm 包", True, PROG + "Qoder CLI", False, "国际版命令行（qodercli / qoder），读取 ~/.qoder 配置。"),
         e("cli_cn", "Qoder CLI 国内版", "cli", "官方 npm 包", True, PROG + "Qoder CN CLI", False, "国内版命令行（qoderclicn / qodercn），读取 ~/.qoder-cn 配置。"),
         e("desktop", "Qoder IDE 桌面版", "desktop", "官方 Inno 安装包", True, PROG + "QoderIDE桌面版", False, "Qoder IDE 图形桌面端（Inno 静默安装）。"),
+        e("desktop_cn", "Qoder CN IDE 国内桌面版", "desktop", "官方 Inno 安装包（国内站）", True, PROG + "Qoder CN IDE", True, "Qoder CN IDE 国内桌面版，与国际版互不影响。"),
     ],
     "dsh": [e("cli", "DeepSeek DSH CLI", "cli", "官方 npm 包", True, PROG + "DSH CLI", False, "通过 npm 安装。")],
     "mcode": [e("cli", "MiniMax MCode CLI", "cli", "官方安装脚本（自带运行时）", True, "C:\\Users\\19635\\.minimax-code", False, "官方脚本自动准备运行时并生成 mcode.cmd。")],
     "zcode": [e("desktop", "ZCode 桌面版", "desktop", "官方 NSIS 安装包", True, "C:\\Users\\19635\\AppData\\Local\\Programs\\ZCode", False, "从 Z.ai 官方安装页解析最新桌面安装包并静默安装。")],
     "grok_build": [e("cli", "Grok Build CLI", "cli", "官方 npm 包", True, PROG + "Grok Build CLI", False, "通过 npm 官方包安装。")],
     "copilot_cli": [e("cli", "GitHub Copilot CLI", "cli", "官方 npm 包", True, PROG + "Copilot CLI", False, "通过 npm 安装到所选目录。")],
-    "opencode": [e("cli", "OpenCode CLI", "cli", "官方二进制压缩包（免 Node）", True, "C:\\Users\\19635\\.opencode\\bin", False, "默认安装官方稳定 1.x 最新版。")],
+    "opencode": [
+        e("cli", "OpenCode CLI", "cli", "官方二进制压缩包（免 Node）", True, "C:\\Users\\19635\\.opencode\\bin", False, "默认安装官方稳定 1.x 最新版。"),
+        e("desktop", "OpenCode 桌面版", "desktop", "官方桌面版安装包", True, PROG + "OpenCode", True, "OpenCode 官方桌面应用，与 CLI 共用配置。安装包约 166 MB。"),
+        e("vscode_ext", "OpenCode VS Code 插件", "plugin", "VS Marketplace 官方扩展", False, "", False, "安装 sst-dev.opencode 扩展到 VS Code（开源）。"),
+    ],
     "openclaw": [e("cli", "OpenClaw CLI", "cli", "官方 npm 包", True, PROG + "OpenClaw", False, "npm 包体积较大，安装时间可能较长。")],
     "pi": [e("cli", "Pi Coding Agent CLI", "cli", "官方 npm 包", True, PROG + "Pi CLI", False, "通过 npm 安装到所选目录。")],
     "omp": [e("cli", "OMP Coding Agent CLI", "cli", "官方预编译二进制脚本", True, "C:\\Users\\19635\\AppData\\Local\\omp", False, "官方 install.ps1 -Binary 模式。")],
@@ -222,8 +238,15 @@ const MOCK_VERSIONS = {
   "agy/desktop": ["2.43.0", "2.43.1"],
   "qoder/cli": ["", "1.2.5"],
   "qoder/cli_cn": ["1.2.0", "1.2.5"],
-  "qoder/desktop": ["", "1.106.3"]
+  "qoder/desktop": ["", "1.106.3"],
+  "codebuddy/vscode_ext": ["", "5.1.46889733"],
+  "codebuddy/vs_ext": ["", "4.12.12419"],
+  "codebuddy/cli_native": ["", "2.191.9"]
 };
+const MOCK_VS_INSTANCES = [
+  { instance_id: "2717fc54", display_name: "Visual Studio Enterprise 2022", version: "17.14.37906.3", install_path: "D:////Program Files////Microsoft Visual Studio////2022////Enterprise", compatible: true, note: "兼容：可安装本 Visual Studio 插件" },
+  { instance_id: "52e2ec58", display_name: "Visual Studio Enterprise 2026", version: "18.13.12412.241", install_path: "D:////Program Files////Microsoft Visual Studio////18////Insiders", compatible: false, note: "当前主版本为 18（VS 2026 或更新），本插件仅支持 Visual Studio 2022（17.x），不支持该版本" }
+];
 const MOCK_TX = [{ id: "1790000000000-abc123", created_at: 1790000000000, provider_name: "Evanone", key_masked: "sk-e••••9f2c", rolled_back: false, targets: [{ id: "claude_code", name: "Claude Code CLI", ok: true }, { id: "codex", name: "Codex CLI", ok: true }] }];
 
 let MOCK_TOOL_TASKS = [];
@@ -238,13 +261,23 @@ function mockInspectEditions(appId, editionId) {
     const inst = card ? !!card.installed : false;
     const pair = MOCK_VERSIONS[appId + "/" + e.id] || ["1.0.0", "1.2.0"];
     const runningTask = MOCK_TOOL_TASKS.find(x => x.app_id === appId && x.edition_id === e.id && x.status === "running");
+    let hostReady = true, hostInfo = "", vsOpts = [];
+    if (e.id === "vs_ext") {
+      hostReady = window.__mockVsHostReady !== false;
+      vsOpts = window.__mockVsInstances || MOCK_VS_INSTANCES;
+      hostInfo = hostReady ? "已检测到 1 个兼容的 Visual Studio 2022（17.x）实例（共 2 个 VS 实例）。安装/卸载前请关闭 Visual Studio。" : "检测到 Visual Studio 实例但均不兼容（本插件仅支持 Visual Studio 2022 17.x，不支持 VS 2026）。";
+    } else if (e.kind === "plugin") {
+      hostReady = window.__mockCodeHostReady !== false;
+      hostInfo = hostReady ? "宿主已就绪：Visual Studio Code（D:\\Microsoft VS Code\\bin\\code.cmd）" : "未检测到 Visual Studio Code 命令行（code.cmd）。请先安装 Visual Studio Code 后再安装此插件。";
+    }
     return Object.assign({}, e, {
       installed: inst,
       local_version: inst ? (pair[0] || "1.0.0") : "",
       latest_version: pair[1],
       update_available: !!(inst && pair[0] && pair[0] !== pair[1]),
       running: !!runningTask, task_status: runningTask ? runningTask.status : "",
-      task_percent: runningTask ? runningTask.percent : 0, task_stage: runningTask ? runningTask.stage : ""
+      task_percent: runningTask ? runningTask.percent : 0, task_stage: runningTask ? runningTask.stage : "",
+      host_ready: hostReady, host_info: hostInfo, vs_instances: vsOpts
     });
   });
 }
@@ -262,7 +295,7 @@ function mockMakeTask(appId, editionId, mode, dir) {
     logs: [(isUn ? "开始卸载 " : "开始安装 ") + (card ? card.name : appId) + "（" + ed.label + "）",
            isUn ? "保留所有配置文件与用户数据" : "目标目录：" + (dir || ed.default_dir || "Windows 系统应用目录")],
     error: null, version_before: ed.installed ? (pair[0] || "1.0.0") : "", version_after: "",
-    install_dir: dir || ed.default_dir || (card && card.install_dir) || "Windows 系统应用目录",
+    install_dir: dir || ed.default_dir || (card && card.install_dir) || (ed.kind === "plugin" ? (editionId === "vs_ext" ? "D:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise\\Common7\\IDE\\Extensions\\evanonecode" : "C:\\Users\\19635\\.vscode\\extensions\\tencent-cloud.coding-copilot-5.1.46889733") : "Windows 系统应用目录"),
     started_at: Date.now(), finished_at: null, _ticks: 0
   };
 }
@@ -311,6 +344,8 @@ window.__mockTasks = MOCK_TOOL_TASKS;
 window.__mockSetCardInstalled = (id, inst) => {
   const c = MOCK_TARGETS.find(x => x.id === id);
   if (c) { c.installed = !!inst; (c.surfaces || []).forEach(s => s.installed = !!inst); }
+  const live = typeof targets !== "undefined" && Array.isArray(targets) ? targets.find(x => x.id === id) : null;
+  if (live) { live.installed = !!inst; (live.surfaces || []).forEach(s => s.installed = !!inst); }
   return c;
 };
 window.__mockPushRunning = (appId, editionId, mode) => {
@@ -326,6 +361,11 @@ function mockMerge(t, p) { const o = Object.assign({}, t); for (const k of Objec
 function maskKey(s, key) { return key && key.length > 10 ? s.split(key).join(key.slice(0,4) + "••••" + key.slice(-4)) : s; }
 function mockBuildPlans(targetIds, st) {
   return targetIds.map(id => {
+    if (id === "codebuddy_vs") {
+      return { id, name: "CodeBuddy Visual Studio 插件", ok: true, error: null, files: [],
+        warnings: ["能力差异：CodeBuddy Visual Studio 插件仅支持腾讯云官方账号登录，不支持第三方 API Key / Base URL，本次已安全跳过配置写入（0 个文件被修改）。"],
+        hint: "请在 Visual Studio 2022 中通过菜单「工具 → CodeBuddy」登录官方账号使用" };
+    }
     const t = MOCK_TARGETS.find(x => x.id === id) || { name: id, path_hint: "~/.config/" + id + ".json" };
     const isOai = t.path_hint.includes("toml") || t.id.includes("codex");
     return {
@@ -401,6 +441,10 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     return { app_id: args.appId, name: (eds[0] || {}).label || args.appId, editions: eds };
   }
   if (cmd === "start_tool_install") {
+    window.__lastStartArgs = Object.assign({}, args);
+    if (args.appId === "codebuddy" && args.editionId === "vs_ext" && args.instanceId === "52e2ec58") {
+      throw new Error("所选 Visual Studio 实例为 VS 2026（18.x），本插件仅支持 VS 2022 17.x");
+    }
     const ed = mockInspectEditions(args.appId, args.editionId)[0] || { label: args.editionId };
     const t = mockMakeTask(args.appId, args.editionId, args.mode || (ed.installed ? "update" : "install"), args.dir);
     MOCK_TOOL_TASKS.push(t);
@@ -444,7 +488,7 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
   }
   if (cmd === "preview_import") return mockBuildPlans(args.targets, args.settings);
   if (cmd === "apply_import") return { tx_id: "1790000000000-abc123", can_rollback: true,
-    results: mockBuildPlans(args.targets, args.settings).map(p => ({ id: p.id, name: p.name, ok: true, message: "已写入 " + p.files.length + " 处配置。", details: [p.hint] })) };
+    results: mockBuildPlans(args.targets, args.settings).map(p => ({ id: p.id, name: p.name, ok: true, message: p.files.length ? ("已写入 " + p.files.length + " 处配置。") : "未写入任何配置文件（仅支持官方账号登录，详见说明）", details: (p.warnings || []).concat(p.hint ? [p.hint] : []) })) };
   if (cmd === "rollback_transaction") return [{ id: "claude_code", name: "Claude Code CLI", ok: true, message: "已恢复到导入前的状态。", details: [] }];
   if (cmd === "list_transactions") return MOCK_TX;
   return null;

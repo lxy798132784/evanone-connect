@@ -506,8 +506,12 @@ function renderTargets() {
 
     $(".g-sel-all", head).addEventListener("click", (e) => {
       e.stopPropagation();
-      for (const item of g.items) selected.add(item.id);
+      const skipped = g.items.filter((x) => isKeylessTarget(x)).length;
+      for (const item of g.items) {
+        if (!isKeylessTarget(item)) selected.add(item.id);
+      }
       renderTargets();
+      if (skipped > 0) toast("已勾选本组支持写 Key 的版本；CodeBuddy Visual Studio 插件仅支持官方账号登录，已跳过");
     });
     $(".g-sel-none", head).addEventListener("click", (e) => {
       e.stopPropagation();
@@ -536,7 +540,7 @@ function renderTargets() {
         avatar +
         '<div class="t-main">' +
         `<div class="t-row"><span class="t-name"></span>${hasOv ? '<span class="ov-pill" title="已启用自定义写入规则">自定义</span>' : ""}</div>` +
-        `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${t.installed ? "已安装" : "未安装 · 可预配置"}</div>` +
+        `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${isKeylessTarget(t) ? (t.installed ? "已安装 · 登录账号使用" : "未安装 · 仅官方账号") : (t.installed ? "已安装" : "未安装 · 可预配置")}</div>` +
         `<div class="t-surfaces">${surfs}</div>` +
         `<div class="t-actions">${toolCardActionsHtml(t)}</div>` +
         cardRunningProgressHtml(t) +
@@ -555,12 +559,20 @@ function renderTargets() {
         if (busy) return;
         if (e.target.closest("button, a, input, select")) return;
         if (selected.has(t.id)) selected.delete(t.id);
-        else selected.add(t.id);
+        else {
+          selected.add(t.id);
+          if (isKeylessTarget(t)) toast("提示：CodeBuddy Visual Studio 插件仅支持插件内登录官方账号，导入时不会写入 Key 文件");
+        }
         renderTargets();
       });
       $(".t-edit", el).addEventListener("click", (e) => {
         e.stopPropagation();
-        if (!busy) openTargetEditor(t.id);
+        if (busy) return;
+        if (isKeylessTarget(t)) {
+          toast("CodeBuddy Visual Studio 插件仅支持官方账号登录，无需也不支持自定义写入 Key 规则");
+          return;
+        }
+        openTargetEditor(t.id);
       });
       $(".t-install", el).addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "install"); });
       $(".t-update", el).addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "update"); });
@@ -1404,8 +1416,15 @@ async function init() {
     applyTargetFilter();
   });
   $("#selectInstalled").addEventListener("click", () => {
-    for (const t of targets) if (t.supported && t.installed) selected.add(t.id);
+    let skipped = 0;
+    for (const t of targets) {
+      if (t.supported && t.installed) {
+        if (isKeylessTarget(t)) skipped++;
+        else selected.add(t.id);
+      }
+    }
     renderTargets();
+    if (skipped > 0) toast("已勾选已安装的支持写 Key 版本（跳过仅支持官方账号登录的 VS 插件）");
   });
   $("#clearTargets").addEventListener("click", () => {
     selected.clear();
@@ -1720,6 +1739,10 @@ function applyProviderPreset(id, silent = false) {
 
 /* ---------------- 四按钮独立版本卡片：安装 / 更新 / 卸载 / 打开本地路径 ---------------- */
 
+function isKeylessTarget(t) {
+  return !!(t && (t.id === "codebuddy_vs" || t.edition_id === "vs_ext"));
+}
+
 function taskMatchesCard(task, t) {
   if (!task || !t) return false;
   if (t.app_id && t.edition_id) return task.app_id === t.app_id && task.edition_id === t.edition_id;
@@ -1807,17 +1830,26 @@ function openUninstallModal(targetId) {
     toast(`${t.name} 当前未安装，无需卸载`);
     return;
   }
+  const isPlug = t.kind === "plugin";
+  let extraLi = "";
+  if (t.id === "codebuddy_vs") {
+    extraLi = "<li><strong>请先完全关闭所有 Visual Studio 窗口</strong>（检测到 devenv.exe 运行会拒绝执行卸载）。</li><li>仅移除 CodeBuddy 插件扩展，不影响 Visual Studio 本体与其他扩展。</li>";
+  } else if (isPlug) {
+    extraLi = "<li>若编辑器正在运行导致目录锁定，请先关闭对应编辑器窗口后重试。</li>";
+  }
+  const bullets = isPlug
+    ? "<li>将通过编辑器官方 CLI / VSIX 卸载器移除该扩展插件。</li>" +
+      "<li><strong>不会删除个人配置文件</strong>（如 " + esc(t.path_hint || "用户配置目录") + "）与历史记录。</li>" + extraLi
+    : "<li>将运行该版本的官方/包管理卸载流程，只移除程序文件与启动器。</li>" +
+      "<li><strong>不会删除配置文件</strong>（如 " + esc(t.path_hint || "用户配置目录") + "）与你的 API 配置；如需彻底清理可自行删除。</li>" +
+      "<li>卸载前请先关闭正在运行的该应用；若弹出系统 UAC 权限确认框，请点击「是」。</li>";
   openModal({
-    title: `卸载应用 · ${t.name}`,
+    title: `${isPlug ? "卸载插件" : "卸载应用"} · ${t.name}`,
     sub: "只卸载程序本体，保留你的个人配置、模型与历史数据",
     body:
       `<div class="un-box"><div class="un-title">确认卸载「${esc(t.name)}」（${esc(t.badge || "")}）？</div>` +
-      '<ul class="un-list">' +
-      "<li>将运行该版本的官方/包管理卸载流程，只移除程序文件与启动器。</li>" +
-      "<li><strong>不会删除配置文件</strong>（如 " + esc(t.path_hint || "用户配置目录") + "）与你的 API 配置；如需彻底清理可自行删除。</li>" +
-      "<li>卸载前请先关闭正在运行的该应用；若弹出系统 UAC 权限确认框，请点击「是」。</li>" +
-      "</ul></div>" +
-      `<div class="un-kv"><span>当前写入配置</span><b>${esc(t.path_hint || "-")}</b><span>程序位置</span><b>${esc(t.install_dir || "Windows 系统应用目录")}</b></div>` +
+      '<ul class="un-list">' + bullets + "</ul></div>" +
+      `<div class="un-kv"><span>${isKeylessTarget(t) ? "配置说明" : "当前写入配置"}</span><b>${esc(isKeylessTarget(t) ? "仅支持官方账号登录，无第三方 Key 配置文件" : (t.path_hint || "-"))}</b><span>程序位置</span><b>${esc(t.install_dir || (isPlug ? "宿主编辑器扩展目录" : "Windows 系统应用目录"))}</b></div>` +
       '<div id="unStartErr" class="im-err-box" style="margin-top:12px" hidden></div>',
     buttons: [
       { label: "取消", cls: "btn", onClick: closeModal },
@@ -1901,7 +1933,7 @@ async function refreshToolTargetsAfterTask(snap) {
       const t = targets.find((x) => (snap && snap.app_id && snap.edition_id && x.app_id === snap.app_id && x.edition_id === snap.edition_id) || (!x.app_id && snap && x.id === snap.app_id));
       if (t && snap && snap.status === "done") {
         if (snap.mode === "uninstall") selected.delete(t.id);
-        else selected.add(t.id);
+        else if (!isKeylessTarget(t)) selected.add(t.id);
       }
       renderTargets();
     }
@@ -1977,7 +2009,7 @@ async function openInstallModal(targetId, mode) {
     targetId: t.id, appId: t.app_id || t.id, editionId: t.edition_id || "",
     name: t.name, logo: t.logo || APP_LOGOS[t.id] || "", badge: t.badge || "",
     mode: m, mirror: false, editions: [], selectedId: t.edition_id || null, dir: "", edDirs: {},
-    loading: true, phase: "form", taskId: null, lastTask: null, reqSeq: 0, startError: "",
+    vsInstanceId: "", loading: true, phase: "form", taskId: null, lastTask: null, reqSeq: 0, startError: "",
   };
   await refreshInstallInspect(false);
 }
@@ -2030,13 +2062,18 @@ function renderInstallModalForm() {
     '<div class="im-top-sub">此弹窗只针对当前卡片这一个版本；不会修改或覆盖其他版本（如国际版/国内版、CLI/桌面版）的安装。</div></div>' +
     "</div>";
 
-  h += '<div class="im-toolbar">' +
-    '<label class="im-mirror-lbl"><input type="checkbox" id="imMirror" ' + (st.mirror ? "checked" : "") + ' /> 国内镜像加速（npm 走 npmmirror，失败自动回退官方源）</label>' +
-    '<span class="im-refresh-hint" id="imRefreshHint">' + (st.loading ? "刷新版本中…" : "") + "</span>" +
-    "</div>";
+  const isPlugTop = !!(ed && ed.kind === "plugin");
+  if (!isPlugTop) {
+    h += '<div class="im-toolbar">' +
+      '<label class="im-mirror-lbl"><input type="checkbox" id="imMirror" ' + (st.mirror ? "checked" : "") + ' /> 国内镜像加速（npm 走 npmmirror，失败自动回退官方源）</label>' +
+      '<span class="im-refresh-hint" id="imRefreshHint">' + (st.loading ? "刷新版本中…" : "") + "</span>" +
+      "</div>";
+  }
 
   if (ed) {
     const isDesk = ed.kind === "desktop";
+    const isPlug = ed.kind === "plugin";
+    const kindText = isPlug ? "编辑器插件" : isDesk ? "桌面版" : "CLI";
     let verLine = ed.installed
       ? `<span class="im-ver inst">已安装${ed.local_version ? " v" + esc(ed.local_version) : ""}</span>`
       : '<span class="im-ver">未安装</span>';
@@ -2047,14 +2084,14 @@ function renderInstallModalForm() {
     h += '<div class="im-ed-list"><div class="im-ed-row on" data-eid="' + esc(ed.id) + '">' +
       '<span class="im-radio"></span>' +
       '<div class="im-ed-main">' +
-      `<div class="im-ed-titlerow"><span class="im-kind ${isDesk ? "desk" : "cli"}">${isDesk ? "桌面版" : "CLI"}</span><span class="im-ed-label">${esc(ed.label)}</span></div>` +
+      `<div class="im-ed-titlerow"><span class="im-kind ${isPlug ? "plug" : isDesk ? "desk" : "cli"}">${kindText}</span><span class="im-ed-label">${esc(ed.label)}</span></div>` +
       `<div class="im-ed-verline">${verLine}</div>` +
       "</div>" +
       `<div class="im-ed-method">${esc(ed.method_label)}</div>` +
       "</div></div>";
 
     h += '<div class="im-detail">';
-    h += `<div class="im-detail-head"><span>将执行：${ed.installed ? "无感更新 / 覆盖安装到最新版" : "静默安装最新版本"}（${esc(ed.method_label)}）</span></div>`;
+    h += `<div class="im-detail-head"><span>将执行：${ed.installed ? "无感更新 / 覆盖安装到最新版" : isPlug ? "静默安装最新插件" : "静默安装最新版本"}（${esc(ed.method_label)}）</span></div>`;
     if (ed.supports_custom_dir) {
       h += '<label class="im-lbl" for="imDirInput">安装目录（可修改，支持中文与空格）</label>';
       h += `<div class="im-dir-row"><input type="text" id="imDirInput" class="im-input" value="${esc(curDir)}" spellcheck="false" autocomplete="off" />` +
@@ -2062,13 +2099,41 @@ function renderInstallModalForm() {
       h += `<div class="im-hint">${ed.kind === "cli" ? "可执行文件/启动器将放在此目录；若该目录原为空，卸载完成后会自动清理对应 PATH 项。" : "安装程序会直接安装到此目录（原地覆盖更新也会使用该目录）。"}</div>`;
     } else {
       h += '<label class="im-lbl">安装位置</label>';
-      h += '<div class="im-sys-dir">Windows 系统应用目录（MSIX 由系统统一托管，不支持自定义目录）</div>';
+      h += `<div class="im-sys-dir">${isPlug ? "宿主编辑器扩展目录（由编辑器统一管理，不支持自定义安装路径）" : "Windows 系统应用目录（MSIX 由系统统一托管，不支持自定义目录）"}</div>`;
     }
+
+    const vsList = Array.isArray(ed.vs_instances) ? ed.vs_instances : [];
+    if (vsList.length > 0) {
+      let chosen = vsList.find((o) => o.instance_id === st.vsInstanceId && o.compatible) ||
+        vsList.find((o) => o.instance_id === st.vsInstanceId) ||
+        vsList.find((o) => o.compatible) || vsList[0];
+      st.vsInstanceId = chosen.instance_id;
+      h += '<label class="im-lbl" for="imVsInstance" style="margin-top:12px">安装到哪个 Visual Studio 实例（仅显示支持情况，不兼容项已禁用）</label>';
+      h += '<select id="imVsInstance" class="im-input im-vs-select">';
+      for (const o of vsList) {
+        const lbl = `${o.display_name} · v${o.version}${o.compatible ? "（兼容 VS 2022）" : "（不兼容，仅支持 VS 2022 17.x）"}`;
+        h += `<option value="${esc(o.instance_id)}" ${o.instance_id === chosen.instance_id ? "selected" : ""} ${o.compatible ? "" : "disabled"}>${esc(lbl)}</option>`;
+      }
+      h += "</select>";
+      h += `<div class="im-vs-note ${chosen.compatible ? "ok" : "bad"}" id="imVsNote">${esc(chosen.note || "")}</div>`;
+    }
+
+    if (ed.host_info) {
+      h += `<div class="im-host-info ${ed.host_ready === false ? "bad" : ""}">${esc(ed.host_info)}</div>`;
+    }
+    if (ed.host_ready === false) {
+      h += `<div class="im-err-box" id="imHostNotReady">宿主环境未就绪，暂不能开始安装。${ed.vs_instances && ed.vs_instances.length ? "若本机装有 VS 2022 但实例未显示，请确认其安装完整（含 VSIXInstaller）。" : "请先安装所需宿主软件后重试。"}</div>`;
+    }
+
     if (ed.large_download) {
       h += '<div class="im-warn-note">安装包体积较大（可能超过数百 MB），下载和安装耗时较长；关闭窗口不影响后台安装。</div>';
     }
-    if (ed.note) h += `<div class="im-note">${esc(ed.note)}</div>`;
-    h += '<div class="im-silent-bar"><span>✓ 静默参数安装</span><span>✓ 校验文件完整性</span><span>✓ 关闭窗口后台继续</span></div>';
+    if (ed.note) h += `<div class="im-note ${st.editionId === "vs_ext" ? "im-warn-note" : ""}">${esc(ed.note)}</div>`;
+    if (isPlug) {
+      h += `<div class="im-silent-bar"><span>✓ 官方 Marketplace 来源</span><span>✓ 不动其他版本</span><span>✓ 卸载保留个人配置</span></div>`;
+    } else {
+      h += '<div class="im-silent-bar"><span>✓ 静默参数安装</span><span>✓ 校验文件完整性</span><span>✓ 关闭窗口后台继续</span></div>';
+    }
     h += "</div>";
   } else {
     h += '<div class="im-err-box">未找到该版本的安装配置（app_id 或 edition_id 不匹配）。</div>';
@@ -2077,11 +2142,14 @@ function renderInstallModalForm() {
   if (st.startError) h += `<div class="im-err-box">${esc(st.startError)}</div>`;
   $("#modalBody").innerHTML = h;
 
+  const footHint = isKeylessTarget({ id: st.targetId, edition_id: st.editionId })
+    ? "仅支持官方账号登录：本体可正常安装/卸载，导入 Key 时自动跳过"
+    : isPlugTop ? "完成后可在 VS Code 中重载窗口加载插件" : "完成后自动勾选该版本卡片，可直接导入配置";
   $("#modalFoot").dataset.state = "form";
   $("#modalFoot").innerHTML =
-    '<div class="foot-left"><span class="im-foot-hint">完成后自动勾选该版本卡片，可直接导入配置</span></div>' +
+    `<div class="foot-left"><span class="im-foot-hint">${esc(footHint)}</span></div>` +
     '<div class="foot-right"><button type="button" class="btn" id="imCancelBtn">取消</button>' +
-    `<button type="button" class="btn grad" id="imStartBtn" ${(!ed || st.loading || ed.running) ? "disabled" : ""}>${!ed ? "开始安装" : ed.installed ? "更新到最新版" : "安装最新版"}</button></div>`;
+    `<button type="button" class="btn grad" id="imStartBtn" ${(!ed || st.loading || ed.running || ed.host_ready === false) ? "disabled" : ""}>${!ed ? "开始安装" : ed.installed ? "更新到最新版" : "安装最新版"}</button></div>`;
 
   const inp = $("#imDirInput");
   if (inp) inp.addEventListener("input", (e) => { if (st.selectedId) st.edDirs[st.selectedId] = e.target.value; st.dir = e.target.value; });
@@ -2107,6 +2175,11 @@ function renderInstallModalForm() {
     if (curInp && st.selectedId) st.edDirs[st.selectedId] = curInp.value;
     refreshInstallInspect(true);
   });
+  const vsSel = $("#imVsInstance");
+  if (vsSel) vsSel.addEventListener("change", (e) => {
+    st.vsInstanceId = e.target.value;
+    renderInstallModalForm();
+  });
   $("#imCancelBtn").addEventListener("click", closeModal);
   const startBtn = $("#imStartBtn");
   if (startBtn) startBtn.addEventListener("click", startInstallTask);
@@ -2117,11 +2190,26 @@ async function startInstallTask() {
   if (!st || st.phase !== "form") return;
   const ed = st.editions.find((e) => e.id === st.selectedId);
   if (!ed) return;
+  if (ed.host_ready === false) {
+    st.startError = ed.host_info || "宿主环境未就绪，无法安装该版本。";
+    renderInstallModalForm();
+    return;
+  }
   const dirVal = ed.supports_custom_dir ? (st.edDirs[st.selectedId] || "").trim() : "";
   if (ed.supports_custom_dir && !dirVal) {
     st.startError = "请先填写或选择一个有效的安装目录。";
     renderInstallModalForm();
     return;
+  }
+  const vsList = Array.isArray(ed.vs_instances) ? ed.vs_instances : [];
+  const instanceId = vsList.length ? (st.vsInstanceId || (vsList.find((o) => o.compatible) || vsList[0]).instance_id) : null;
+  if (instanceId) {
+    const selOpt = vsList.find((o) => o.instance_id === instanceId);
+    if (selOpt && !selOpt.compatible) {
+      st.startError = selOpt.note || "所选 Visual Studio 实例不兼容本插件";
+      renderInstallModalForm();
+      return;
+    }
   }
   st.startError = "";
   st.loading = true;
@@ -2131,6 +2219,7 @@ async function startInstallTask() {
     const snap = await invoke("start_tool_install", {
       appId: st.appId, editionId: ed.id, dir: dirVal,
       mode: ed.installed ? "update" : st.mode, mirror: st.mirror,
+      instanceId: instanceId || null,
     });
     if (installModalState !== st) return;
     st.loading = false;
@@ -2239,9 +2328,18 @@ function updateInstallProgressDom(t) {
       const verChange = t.version_before && t.version_after && t.version_before !== t.version_after
         ? `<div class="im-sum-row"><span>版本变化</span><b>${esc(t.version_before)} → ${esc(t.version_after)}</b></div>`
         : t.version_after ? `<div class="im-sum-row"><span>当前版本</span><b>${esc(t.version_after)}</b></div>` : "";
+      const cidDone = cardIdForTask(t);
+      const doneTarget = targets.find((x) => x.id === cidDone);
+      const isPlugDone = !!(doneTarget && doneTarget.kind === "plugin");
+      const keylessDone = isKeylessTarget(doneTarget) || (t.app_id === "codebuddy" && t.edition_id === "vs_ext");
+      const doneHint = keylessDone
+        ? "插件本体已安装完成。请启动 Visual Studio 2022，在菜单「工具 → CodeBuddy」内登录官方账号使用（无需导入 Key）。"
+        : isPlugDone
+          ? "插件已安装完成。若 VS Code 当前正在运行，请在编辑器内执行 Developer: Reload Window（重载窗口）或重启 VS Code 以加载插件。"
+          : "已自动重新检测并勾选该版本；新开终端即可使用命令行（若本机终端已打开，建议重开终端让 PATH 生效）。";
       summary.innerHTML = '<div class="im-sum-box">' + verChange +
         `<div class="im-sum-row"><span>安装位置</span><b class="mono">${esc(t.install_dir)}</b></div>` +
-        '<div class="im-hint">已自动重新检测并勾选该版本；新开终端即可使用命令行（若本机终端已打开，建议重开终端让 PATH 生效）。</div></div>';
+        `<div class="im-hint">${esc(doneHint)}</div></div>`;
     }
   } else if (t.status === "error") {
     summary.innerHTML = `<div class="im-err-box">${esc(t.error || (verb + "失败，请查看下方日志"))}</div>` +
@@ -2273,6 +2371,9 @@ function updateInstallProgressDom(t) {
       foot.dataset.state = "done";
       if (isUn) {
         foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">配置数据已保留，本工具不会删除它们</span></div>' +
+          '<div class="foot-right"><button type="button" class="btn grad" id="imDoneBtn">完成</button></div>';
+      } else if (t.app_id === "codebuddy" && t.edition_id === "vs_ext") {
+        foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">该插件仅支持官方账号登录，无需导入 Key</span></div>' +
           '<div class="foot-right"><button type="button" class="btn grad" id="imDoneBtn">完成</button></div>';
       } else {
         foot.innerHTML = '<div class="foot-left"><span class="im-foot-hint">安装结果已保存到本机记录</span></div>' +

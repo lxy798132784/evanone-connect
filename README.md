@@ -1,7 +1,7 @@
 # Evanone Connect
 
 把 API Key 一键接入本机 AI 编程工具的 Windows 桌面应用（Tauri 2 + Rust + 原生前端）。
-支持**登录 evanone 本站账号**、**手动粘贴 Key（可接任意中转站 / OpenAI 兼容服务商）**、**第三方站点（20 套常见官方供应商与聚合模板，参考 CC Switch / Codex++）** 三种凭证来源；按**厂商 / 开源组**拆分为 **26 张独立版本卡片**（CLI、桌面版、国际版、国内版各自独立），提供**安装、更新、卸载、打开本地路径**；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
+支持**登录 evanone 本站账号**、**手动粘贴 Key（可接任意中转站 / OpenAI 兼容服务商）**、**第三方站点（20 套常见官方供应商与聚合模板，参考 CC Switch / Codex++）** 三种凭证来源；按**厂商 / 开源组**拆分为 **36 张独立版本卡片**（CLI、原生 CLI、桌面版、VS Code 插件、Visual Studio 插件、国际版、国内版各自独立），提供**安装、更新、卸载、打开本地路径**；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
 
 > 仓库：http://127.0.0.1:3000/lxy798132784/evanone-connect
 
@@ -9,7 +9,7 @@
 
 ### 0. 界面布局（参考 cc-switch / Codex++）
 - **左侧固定步骤栏 + 右侧单工作区 + 底部固定操作栏**：依次分为「连接与 Key」「模型列表」「目标应用」「高级设置」「导入记录」五个面板，同一时间只展示一个任务，不再上下堆叠长页；「预览并导入」常驻窗口底部，随时可点。
-- **26 张独立版本卡片与厂商分组**：拆分为 Anthropic、OpenAI、Google、Moonshot AI（Kimi）、腾讯、阿里巴巴（Qoder）、DeepSeek、MiniMax、智谱（Z.ai）、xAI、GitHub 与最后的「开源组」共 12 个分组；CLI、桌面版、Qoder 国际 CLI / 国内 CLI 各自成卡、独立配置。支持「全部 / 已安装 / 已选」筛选、厂商分组下拉筛选、搜索、「全选本组 / 取消本组」，长描述与写入路径收进卡片悬停提示；每张卡片右上角有「编辑」铅笔按钮。
+- **36 张独立版本卡片与厂商分组**：拆分为 Anthropic、OpenAI、Google、Moonshot AI（Kimi）、腾讯、阿里巴巴（Qoder）、DeepSeek、MiniMax、智谱（Z.ai）、xAI、GitHub 与最后的「开源组」共 12 个分组；CLI、原生 CLI、桌面版、编辑器插件、Qoder 国际 CLI / 国内 CLI 各自成卡、独立配置。支持「全部 / 已安装 / 已选」筛选、厂商分组下拉筛选、搜索、「全选本组 / 取消本组」，长描述与写入路径收进卡片悬停提示；每张卡片右上角有「编辑」铅笔按钮（仅官方账号的 `codebuddy_vs` 卡无第三方 Key 规则，不开放编辑）。
 - **官网一键跳转（推广 evanone 中转站）**：顶栏常驻 `evanone.com ↗` 胶囊按钮、左侧栏底部 `evanone 中转站` 推广卡（「访问 evanone.com」）、「连接与 Key」页内的「打开官网 / 注册领取 Key」入口；点击后由 Rust 调用系统默认浏览器打开当前站点地址（仅允许 http/https），不在应用内 WebView 跳转，也不影响已选应用。
 - **模型列表工具条**：支持按名称搜索、「只看已启用」、「全部启用 / 全部停用」。
 - **双主题**：默认 Dark Lab 深色，左侧栏底部按钮可切换 Warm Paper 浅色并记忆；窗口默认 `1180×820`（最小 `980×700`），窄屏自动折叠为图标栏或顶部横向标签。
@@ -37,20 +37,25 @@
 - **与导入/备份/回滚完全打通**：规则保存在本机 `settings.json` 的 `target_overrides`；全局「预览并导入」与「确认写入」自动应用已启用的自定义规则，同样走原子写、自动备份事务与「导入记录」一键回滚。卡片会显示「自定义」徽标，可随时在弹窗左下角「恢复默认适配器」。
 
 
-### 2.6 独立版本管理：安装 / 更新 / 卸载 / 打开本地路径（v0.7）
-- **一个卡片只对应一个独立版本**：26 张卡片与后端 `(app_id, edition_id)` 一一对应（如 `codex` = Codex CLI、`codex_desktop` = Codex 桌面版；`qoder` = Qoder CLI 国际版、`qoder_cn` = Qoder CLI 国内版、`qoder_desktop` = Qoder IDE）。安装/更新弹窗只列出当前卡片这一个版本（查询传入 `editionId`），不会把不同版本放在一起切换或互相覆盖。
+### 2.6 独立版本管理：安装 / 更新 / 卸载 / 打开本地路径（v0.8）
+- **一个卡片只对应一个独立版本**：36 张卡片与后端 `(app_id, edition_id)` 一一对应（如 `codex` = Codex CLI、`codex_desktop` = Codex 桌面版；`qoder` = Qoder CLI 国际版、`qoder_cn` = Qoder CLI 国内版、`qoder_desktop` = Qoder IDE 国际桌面版、`qoder_cn_desktop` = Qoder CN IDE 国内桌面版）。安装/更新弹窗只列出当前卡片这一个版本（查询传入 `editionId`），不会把不同版本放在一起切换或互相覆盖。
 - **四按钮状态矩阵（启用 / 禁用 / 真实隐藏）**：
   - 未安装且无运行任务：`安装` 显示可用、`更新` 隐藏、`卸载` 显示禁用、`打开本地路径` 显示禁用；
   - 已安装且无运行任务：`安装` 隐藏、`更新` 显示可用、`卸载` 显示可用、`打开本地路径` 显示可用；
   - 任务运行中：未安装时 `安装` 显示禁用，已安装时 `安装` 隐藏但 `更新` 显示禁用；`卸载` 与 `打开本地路径` 均禁用；卡片额外显示实时进度条与「查看进度」按钮。
-- **自定义安装目录与镜像加速**：支持输入绝对路径或「浏览…」选择目录、`~` / `%LOCALAPPDATA%` 环境变量、中文与空格；MSIX 版本（Claude 桌面版、Codex 桌面版）明确提示由 Windows 系统目录托管、不支持自定义目录；弹窗保留「国内镜像加速（npmmirror）」开关。
-- **全程无感静默与后台任务**：原生二进制（SHA256/SHA512 校验）、npm（内置便携 Node 22 兜底 + 双源回退）、NSIS `/S` / Inno `/VERYSILENT` / MSIX 静默安装；关闭弹窗后台继续，卡片与任务严格按 `(app_id, edition_id)` 匹配（Codex 桌面版安装不会影响 Codex CLI 卡片按钮）；完成后自动重新检测并勾选对应卡片，失败给出原因并支持重试。卸载成功的卡片自动取消勾选。
-- **安全卸载（参考 cc-switch）**：**只移除程序本体、启动器与本工具安装记录，绝不删除用户配置目录与 API 配置**（弹窗明确列出将保留的配置路径）。MSIX 走 `Remove-AppxPackage`；MSI 走 `msiexec /x {GUID} /qn /norestart`；NSIS/Inno 补静默参数并轮询等待注册表卸载项消失；npm 优先用已有 Node 执行 `npm uninstall -g --prefix <目录> --ignore-scripts`，再精确清理属于该包的包目录与 shim（绝不整删共享 prefix，也不为卸载下载新 Node）；原生单文件只删对应 `.exe` 与 `.evanone-bak-*` 残留。仅当目录清空且归属本工具时才移除目录并精确清理用户 PATH 对应项（严格保护盘符根目录、Windows、Program Files、通用 `tools`/`bin` 等路径，并广播 `WM_SETTINGCHANGE`）。
-- **打开本地路径**：优先打开程序安装位置（MSIX 取系统包 `InstallLocation`、桌面版取注册表/安装记录目录），没有则回退打开配置目录（不存在时自动创建），通过系统资源管理器 `explorer.exe` 打开。
+- **自定义安装目录与镜像加速**：支持输入绝对路径或「浏览…」选择目录、`~` / `%LOCALAPPDATA%` 环境变量、中文与空格；MSIX 版本（Claude 桌面版、Codex 桌面版）与编辑器插件（VS Code / Visual Studio）明确提示由系统或宿主编辑器目录托管、不支持自定义目录；弹窗保留「国内镜像加速（npmmirror）」开关（插件自动隐藏）。
+- **v0.8 特殊版本与编辑器插件能力差异**：
+  - **6 张 VS Code 插件卡**（CodeBuddy、Claude Code、Codex / ChatGPT、Gemini CLI Companion、Kimi Code、OpenCode）：通过官方 Visual Studio Marketplace 查询最新版本并下载 VSIX 直链（识别 `Microsoft.VisualStudio.Services.VSIXPackage` 资源，兼容 gzip 包），调用编辑器自带 `code --install-extension` / `--uninstall-extension` 安装与卸载；纯文件系统扫描 `~/.vscode/extensions/<id>-*`（含 `VSCODE_EXTENSIONS`，排除 `.obsolete` 并读取 `package.json` 最高版本），不依赖 PATH；找不到 `code` CLI 时禁用开始按钮并给出提示。插件 Key 写入对应 CLI 的既有配置文件，导入后可独立勾选管理。
+  - **CodeBuddy Visual Studio 插件卡（`codebuddy_vs`）**：官方 VSIX 仅兼容 **Visual Studio 2022（17.x，`[17.0, 18.0)`），不支持 Visual Studio 2026（18.x）**。安装弹窗用 `vswhere` 列出本机全部 VS 实例并禁用不兼容项；安装/卸载前检测 `devenv.exe`，Visual Studio 运行中时拒绝执行并提示关闭（卸载只卸载该扩展，绝不动 VS 本体）。**该插件只支持官方账号登录、不支持写第三方中转 Key**：卡片不提供铅笔编辑，「全选本组 / 勾选已安装 / 安装完成自动勾选」都会跳过它；若手动勾选并导入，适配器返回空文件计划（0 写入）并提示「仅支持官方账号登录」，绝不污染配置。
+  - **CodeBuddy CLI 原生版（`codebuddy_native`）**：直接从官方 COS 下载原生 `codebuddy.exe`（校验 `checksums.txt` SHA256）到独立目录 `%LOCALAPPDATA%\codebuddy\bin` 并写入标记文件；探测与卸载只查记录/默认目录，不走 PATH 查找 npm 版，npm 卡也不会把原生 `.exe` 误判为 npm 包。
+  - **OpenCode 桌面版（`opencode_desktop`）与 Qoder CN IDE 国内桌面版（`qoder_cn_desktop`）**：前者从官方更新接口重定向解析版本并静默安装（`--silent`），后者从阿里云 OSS 下载 `QoderCNIDEUserSetup-x64.exe` 走 Inno `/VERYSILENT` 安装；国内/国际 Qoder 通过注册表 DisplayName（`Qoder CN` 互斥）与配置目录（`~/.qoder-cn` / `~/.qoder`）严格隔离。
+- **全程无感静默与后台任务**：原生二进制（SHA256/SHA512 校验）、npm（内置便携 Node 22 兜底 + 双源回退）、NSIS `/S` / Inno `/VERYSILENT` / MSIX / VSIX 静默安装；关闭弹窗后台继续，卡片与任务严格按 `(app_id, edition_id)` 匹配（Codex 桌面版安装不会影响 Codex CLI 卡片按钮）；完成后自动重新检测并更新安装位置与版本号（可安全导入的卡自动勾选对应卡片，纯账号卡不自动勾选），失败给出原因并支持重试。卸载成功的卡片自动取消勾选。
+- **安全卸载（参考 cc-switch）**：**只移除程序本体、插件、启动器与本工具安装记录，绝不删除用户配置目录与 API 配置**（弹窗明确列出将保留的配置路径）。MSIX 走 `Remove-AppxPackage`；MSI 走 `msiexec /x {GUID} /qn /norestart`；NSIS/Inno 补静默参数并轮询等待注册表卸载项消失；VS Code 插件调用 `code --uninstall-extension` 并仅清理属于该扩展 ID 的残留目录；VS 插件调用 `VSIXInstaller.exe /quiet /uninstall:<id>`；npm 优先用已有 Node 执行 `npm uninstall -g --prefix <目录> --ignore-scripts`，再精确清理属于该包的包目录与 shim（绝不整删共享 prefix，也不为卸载下载新 Node）；原生单文件只删对应 `.exe` 与 `.evanone-bak-*` 残留。仅当目录清空且归属本工具时才移除目录并精确清理用户 PATH 对应项（严格保护盘符根目录、Windows、Program Files、通用 `tools`/`bin` 等路径，并广播 `WM_SETTINGCHANGE`）。
+- **打开本地路径**：优先打开程序安装位置（MSIX 取系统包 `InstallLocation`、桌面版取注册表/安装记录目录、插件取扩展安装目录），没有则回退打开配置目录（不存在时自动创建），通过系统资源管理器 `explorer.exe` 打开。
 
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
-本机共 **26 张独立版本卡片**（覆盖 20 个产品的 26 个独立版本形态）：
+本机共 **36 张独立版本卡片**（覆盖 20 个产品的 36 个独立版本形态）：
 
 | 应用 | 形态 | 写入位置 | 写入内容 |
 |---|---|---|---|
@@ -80,6 +85,16 @@
 | Oh My Pi (omp) | CLI | `~/.omp/agent/models.yml`（兼容 `models.yaml`、`PI_CONFIG_DIR`） | `providers.evanone`（`baseUrl` / `api = "openai-completions"` / `apiKey` / `models`）；不动 `config.yml` 的 `modelRoles.default` |
 | MCode | CLI | `~/.minimax/config.yaml` | `custom_provider.evanone`（`kind = "custom"` / `api = "openai-completions"` / `options.baseURL` / `apiKey` / `models`）；仅在未另设默认时写 `defaultModel` |
 | GitHub Copilot CLI | CLI | `~/.copilot/providers.json`（`COPILOT_HOME` / `COPILOT_PROVIDERS_CONFIG`） | BYOK：`providers` 中 `name = "evanone"` 与 `models` 中 `provider = "evanone"` 条目；严格 JSON，含额外键的条目会被拒绝 |
+| CodeBuddy VS Code 插件（卡片 `codebuddy_vscode`） | VS Code 插件（`Tencent-Cloud.coding-copilot`） | `~/.codebuddy/models.json`（独立卡片规则） | Marketplace VSIX 查询/下载 + `code` CLI 安装卸载；写入 CodeBuddy 模型配置 |
+| CodeBuddy Visual Studio 插件（卡片 `codebuddy_vs`） | VS 2022 插件 · **仅官方账号** | **不写入任何配置（0 文件）** | 仅支持 VS 2022 17.x（不支持 VS 2026）；导入安全跳过并提示登录官方账号，无自定义规则 |
+| CodeBuddy CLI 原生版（卡片 `codebuddy_native`） | 原生 CLI | `~/.codebuddy/models.json`（独立卡片规则） | 官方 COS 原生二进制 + SHA256 校验，独立目录 `%LOCALAPPDATA%\codebuddy\bin` |
+| Claude Code VS Code 插件（卡片 `claude_code_vscode`） | VS Code 插件（`anthropic.claude-code`） | `~/.claude/settings.json`（独立卡片规则） | 同 Claude Code 配置结构，支持独立自定义规则 |
+| Codex VS Code 插件（卡片 `codex_vscode`） | VS Code 插件（`openai.chatgpt`） | `~/.codex/config.toml` + `auth.json` | 同 Codex 原生 Responses 配置结构，支持独立自定义规则 |
+| Gemini CLI Companion 插件（卡片 `gemini_cli_vscode`） | VS Code 插件（`Google.gemini-cli-vscode-ide-companion`） | `~/.gemini/.env`（独立卡片规则） | `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` / `GEMINI_MODEL` |
+| Kimi Code VS Code 插件（卡片 `kimi_vscode`） | VS Code 插件（`moonshot-ai.kimi-code`） | `~/.kimi-code/config.toml`（独立卡片规则） | 同 Kimi Code CLI 的 TOML provider 结构 |
+| OpenCode VS Code 插件（卡片 `opencode_vscode`） | VS Code 插件（`sst-dev.opencode`） | `~/.config/opencode/opencode.json`（独立卡片规则） | 同 OpenCode provider 配置结构 |
+| OpenCode 桌面版（卡片 `opencode_desktop`） | 桌面版 · 开源 | `~/.config/opencode/opencode.json`（独立卡片规则） | 官方桌面安装包静默安装/卸载与注册表版本探测 |
+| Qoder CN IDE 国内桌面版（卡片 `qoder_cn_desktop`） | 桌面版 · 国内 | `~/.qoder-cn/settings.json`（`qoder::build_single`） | 国内版 `providers.evanone` 配置；与国际桌面版配置、注册表、安装目录完全隔离 |
 
 **安装探测**：配置目录、`PATH` / `%APPDATA%\npm` / `~/.local/bin` 可执行文件、`WindowsApps` / `Packages` 的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*`）、开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等），以及上表列出的环境变量与配置目录；找到的应用默认勾选。
 
@@ -106,8 +121,8 @@ evanone-connect/
 │  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
-│  │  ├─ toolmgr/           一键安装/更新模块（mod.rs 任务调度与命令、plans.rs 各渠道静默安装器、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
-│  │  ├─ adapters/         mod.rs（26 卡片注册表/分组/探测） + 20 个客户端适配器
+│  │  ├─ toolmgr/           一键安装/更新/卸载模块（mod.rs 任务调度与命令、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
+│  │  ├─ adapters/         mod.rs（36 卡片注册表/分组/探测） + 20 个客户端适配器
 │  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
 │  └─ icons/
@@ -129,7 +144,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.7.0_x64-setup.exe`（currentUser 安装），并复制到 `dist/`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.0_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.0_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

@@ -1,4 +1,5 @@
-"""v0.7 综合验证：26 独立版本分组、四按钮三态矩阵、单版本安装/更新、卸载、打开路径、
+"""v0.8 综合验证：36 独立版本分组（含 VS Code 插件、VS 2022 插件、原生 CLI 与新增桌面版）、
+四按钮三态矩阵、VS 实例下拉兼容性禁用、宿主未就绪禁用、纯账号插件安全跳过、单版本安装/更新/卸载、
 第三方站点 20 模板、手动 Key 自定义地址、双主题对比度与响应式无溢出。
 """
 import base64
@@ -119,7 +120,7 @@ def main():
                 document.querySelector('.t-group[data-group="alibaba"] .g-sel-none').click();
                 const noneCount = selected.size;
                 document.querySelector('.t-group[data-group="alibaba"] .g-sel-all').click();
-                const aliSelected = ['qoder','qoder_cn','qoder_desktop'].every(id => selected.has(id));
+                const aliSelected = ['qoder','qoder_cn','qoder_desktop','qoder_cn_desktop'].every(id => selected.has(id));
                 sel.value = 'all'; sel.dispatchEvent(new Event('change'));
                 const search = document.getElementById('targetSearch');
                 search.value = 'qoder'; search.dispatchEvent(new Event('input'));
@@ -134,10 +135,10 @@ def main():
                 };
             })()""")
             print("groups:", g)
-            ok(g["count"] == 26 and g["sumCards"] == 26 and g["pairKeys"] == 26, f"26 unique cards: {g}")
+            ok(g["count"] == 36 and g["sumCards"] == 36 and g["pairKeys"] == 36, f"36 unique cards: {g}")
             ok(g["groupCount"] == 12 and g["lastGroup"] == "opensource" and g["optionCount"] == 13, f"group ordering/select: {g}")
-            ok(g["aliVis"] == 3 and g["aliGroupsVisible"] == 1 and g["aliSelected"], f"group filter/select-all: {g}")
-            ok(g["qoderVis"] == 3 and "国际" in g["qoderBadges"][0] and "国内" in g["qoderBadges"][1], f"qoder badges/search: {g}")
+            ok(g["aliVis"] == 4 and g["aliGroupsVisible"] == 1 and g["aliSelected"], f"group filter/select-all: {g}")
+            ok(g["qoderVis"] == 4 and "国际" in g["qoderBadges"][0] and "国内" in g["qoderBadges"][1], f"qoder badges/search: {g}")
 
             m = evj(p, """(function(){
                 function st(id){
@@ -173,6 +174,183 @@ def main():
             p.ev("document.getElementById('targetSearch').value=''; document.getElementById('targetSearch').dispatchEvent(new Event('input'));")
             time.sleep(0.2)
             shot(p, "shot-toolmgr-v07-targets-dark.png")
+
+            # ============ 1b) v0.8 十张特殊版本卡片专项验证 ============
+            v08_meta = evj(p, """(function(){
+                const expected = {
+                    codebuddy_vscode: ['tencent', 'plugin', 'codebuddy', 'vscode_ext'],
+                    codebuddy_vs: ['tencent', 'plugin', 'codebuddy', 'vs_ext'],
+                    codebuddy_native: ['tencent', 'cli', 'codebuddy', 'cli_native'],
+                    claude_code_vscode: ['anthropic', 'plugin', 'claude_code', 'vscode_ext'],
+                    codex_vscode: ['openai', 'plugin', 'codex', 'vscode_ext'],
+                    gemini_cli_vscode: ['google', 'plugin', 'gemini_cli', 'vscode_ext'],
+                    kimi_vscode: ['moonshot', 'plugin', 'kimi', 'vscode_ext'],
+                    opencode_vscode: ['opensource', 'plugin', 'opencode', 'vscode_ext'],
+                    opencode_desktop: ['opensource', 'desktop', 'opencode', 'desktop'],
+                    qoder_cn_desktop: ['alibaba', 'desktop', 'qoder', 'desktop_cn']
+                };
+                const mismatches = [];
+                for (const [id, exp] of Object.entries(expected)) {
+                    const t = targets.find(x => x.id === id);
+                    if (!t) { mismatches.push(id + ' missing'); continue; }
+                    const got = [t.group, t.kind, t.app_id, t.edition_id];
+                    if (JSON.stringify(got) !== JSON.stringify(exp)) mismatches.push(id + ' got ' + JSON.stringify(got));
+                }
+                const gcounts = {};
+                for (const t of targets) gcounts[t.group] = (gcounts[t.group] || 0) + 1;
+                // 搜索 VS Code 应命中 6 张插件卡
+                const search = document.getElementById('targetSearch');
+                search.value = 'VS Code'; search.dispatchEvent(new Event('input'));
+                const visCards = Array.from(document.querySelectorAll('#targets .target')).filter(e => {
+                    let n = e; while(n && n.id !== 'targets'){ if(n.hidden) return false; n = n.parentElement; } return true;
+                }).length;
+                search.value = ''; search.dispatchEvent(new Event('input'));
+                return { mismatches, gcounts, visCards };
+            })()""")
+            print("v08 card meta:", v08_meta)
+            ok(not v08_meta["mismatches"], f"v08 card meta mismatches: {v08_meta['mismatches']}")
+            ok(v08_meta["gcounts"] == {"anthropic": 3, "openai": 3, "google": 4, "moonshot": 3, "tencent": 6, "alibaba": 4, "deepseek": 1, "minimax": 1, "zai": 1, "xai": 1, "github": 1, "opensource": 8}, f"group counts: {v08_meta['gcounts']}")
+            ok(v08_meta["visCards"] == 6, f"VS Code search should match 6 plugin cards: {v08_meta['visCards']}")
+
+            v08_vs_card = evj(p, """(function(){
+                function st(id){
+                    const c = document.querySelector(`#targets .target[data-id="${id}"]`);
+                    const q = s => { const b = c.querySelector(s); return b ? {h: b.hidden, d: b.disabled} : null; };
+                    return { i: q('.t-install'), u: q('.t-update'), un: q('.t-uninstall'), p: q('.t-open-path'), v: q('.t-view-task') };
+                }
+                window.__mockSetCardInstalled('codebuddy_vs', false);
+                renderTargets();
+                const un0 = st('codebuddy_vs');
+                window.__mockSetCardInstalled('codebuddy_vs', true);
+                renderTargets();
+                const inst = st('codebuddy_vs');
+                window.__mockSetCardInstalled('codebuddy_vs', false);
+                renderTargets();
+                window.__mockPushRunning('codebuddy', 'vs_ext', 'install');
+                toolTasks = window.__mockTasks.slice(); renderTargets();
+                const runUn = st('codebuddy_vs');
+                window.__mockTasks.length = 0; toolTasks = [];
+                window.__mockSetCardInstalled('codebuddy_vs', true);
+                renderTargets();
+                window.__mockPushRunning('codebuddy', 'vs_ext', 'update');
+                toolTasks = window.__mockTasks.slice(); renderTargets();
+                const run = st('codebuddy_vs'), sibling = st('codebuddy_vscode'), npmCard = st('codebuddy');
+                window.__mockTasks.length = 0; toolTasks = []; renderTargets();
+                // 批量勾选跳过 codebuddy_vs（即便它已安装）
+                selected.clear();
+                document.getElementById('selectInstalled').click();
+                const inSelectInstalled = selected.has('codebuddy_vs');
+                document.querySelector('.t-group[data-group="tencent"] .g-sel-all').click();
+                const inGroupAll = selected.has('codebuddy_vs'), groupOther = selected.has('codebuddy_vscode');
+                selected.clear();
+                // 手动点卡可勾选但弹出提示
+                document.querySelector('#targets .target[data-id="codebuddy_vs"]').click();
+                const manualOn = selected.has('codebuddy_vs');
+                document.querySelector('#targets .target[data-id="codebuddy_vs"]').click();
+                const manualOff = selected.has('codebuddy_vs');
+                // 铅笔按钮不打开编辑器
+                document.querySelector('#targets .target[data-id="codebuddy_vs"] .t-edit').click();
+                const editorOpened = !document.getElementById('overlay').hidden;
+                window.__mockSetCardInstalled('codebuddy_vs', false);
+                selected.clear(); renderTargets();
+                return { un0, inst, runUn, run, sibling, npmCard, inSelectInstalled, inGroupAll, groupOther, manualOn, manualOff, editorOpened };
+            })()""")
+            print("v08 codebuddy_vs matrix & selection:", v08_vs_card)
+            u0 = v08_vs_card["un0"]
+            ok(not u0["i"]["h"] and not u0["i"]["d"] and u0["u"]["h"] and not u0["un"]["h"] and u0["un"]["d"] and u0["p"]["d"], "codebuddy_vs uninstalled matrix")
+            ins = v08_vs_card["inst"]
+            ok(ins["i"]["h"] and not ins["u"]["h"] and not ins["u"]["d"] and not ins["un"]["h"] and not ins["un"]["d"] and not ins["p"]["h"] and not ins["p"]["d"], "codebuddy_vs installed matrix")
+            runun = v08_vs_card["runUn"]
+            ok(not runun["i"]["h"] and runun["i"]["d"] and runun["u"]["h"] and runun["un"]["d"] and runun["p"]["d"], "codebuddy_vs running-uninstalled matrix")
+            rn = v08_vs_card["run"]
+            ok(rn["i"]["h"] and not rn["u"]["h"] and rn["u"]["d"] and rn["un"]["d"] and rn["p"]["d"] and rn["v"], "codebuddy_vs running-installed matrix")
+            ok(not v08_vs_card["sibling"]["u"]["d"] and not v08_vs_card["npmCard"]["i"]["d"], "codebuddy_vs task leaked to sibling cards")
+            ok(not v08_vs_card["inSelectInstalled"] and not v08_vs_card["inGroupAll"] and v08_vs_card["groupOther"], "batch selection did not skip codebuddy_vs")
+            ok(v08_vs_card["manualOn"] and not v08_vs_card["manualOff"] and not v08_vs_card["editorOpened"], "manual toggle / editor guard for codebuddy_vs failed")
+
+            # VS 插件安装弹窗：无自定义目录、实例下拉 18.x 禁用、默认选中 17.x、截图与真实启动传参
+            vs_modal = evj(p, """(async function(){
+                await openInstallModal('codebuddy_vs', 'install');
+                const sel = document.getElementById('imVsInstance');
+                const opts = sel ? Array.from(sel.options).map(o => ({ v: o.value, dis: o.disabled, sel: o.selected })) : [];
+                return {
+                    dirInput: !!document.getElementById('imDirInput'), browse: !!document.getElementById('imBrowseBtn'),
+                    mirror: !!document.getElementById('imMirror'), sysDir: (document.querySelector('.im-sys-dir')||{}).textContent || '',
+                    kindPill: (document.querySelector('.im-kind')||{}).textContent || '', opts,
+                    selectedOpt: sel ? sel.value : '', note: (document.getElementById('imVsNote')||{}).textContent || '',
+                    startDisabled: (document.getElementById('imStartBtn')||{disabled:true}).disabled
+                };
+            })()""")
+            print("codebuddy_vs modal:", vs_modal)
+            ok(not vs_modal["dirInput"] and not vs_modal["browse"] and not vs_modal["mirror"] and "扩展目录" in vs_modal["sysDir"] and vs_modal["kindPill"] == "编辑器插件", f"codebuddy_vs install location UI: {vs_modal}")
+            ok(len(vs_modal["opts"]) == 2 and not vs_modal["opts"][0]["dis"] and vs_modal["opts"][1]["dis"] and vs_modal["selectedOpt"] == "2717fc54" and not vs_modal["startDisabled"], f"VS instance dropdown wrong: {vs_modal['opts']} sel={vs_modal['selectedOpt']}")
+            shot(p, "shot-toolmgr-v08-vs-plugin-modal-dark.png")
+            p.ev("document.documentElement.setAttribute('data-theme','light')")
+            time.sleep(0.25)
+            shot(p, "shot-toolmgr-v08-vs-plugin-modal-light.png")
+            p.ev("document.documentElement.setAttribute('data-theme','dark')")
+            time.sleep(0.2)
+            p.ev("document.getElementById('imStartBtn').click()")
+            time.sleep(0.5)
+            vs_started = evj(p, "({ instId: (window.__lastStartArgs||{}).instanceId, prog: !!document.getElementById('imProgress') })")
+            ok(vs_started["instId"] == "2717fc54" and vs_started["prog"], f"codebuddy_vs start payload: {vs_started}")
+            time.sleep(5.8)
+            vs_done = evj(p, """(function(){
+                return {
+                    status: (document.getElementById('imProgStatus')||{}).textContent || '',
+                    body: (document.getElementById('modalBody')||{}).textContent || '',
+                    importBtn: !!document.getElementById('imImportNowBtn'),
+                    selHas: selected.has('codebuddy_vs')
+                };
+            })()""")
+            print("codebuddy_vs install done:", vs_done)
+            ok("安装成功" in vs_done["status"] and "CodeBuddy" in vs_done["body"] and not vs_done["importBtn"] and not vs_done["selHas"], f"codebuddy_vs done state wrong: {vs_done}")
+            p.ev("closeModal(); window.__mockTasks.length = 0; toolTasks = []; renderTargets();")
+            time.sleep(0.2)
+
+            # 宿主未就绪时开始按钮禁用（VS 只有 18.x / 未装 VS Code）
+            host_block = evj(p, """(async function(){
+                window.__mockVsHostReady = false;
+                await openInstallModal('codebuddy_vs', 'install');
+                const vsBtnDis = document.getElementById('imStartBtn').disabled, vsErr = !!document.getElementById('imHostNotReady');
+                closeModal();
+                window.__mockVsHostReady = true;
+                window.__mockCodeHostReady = false;
+                await openInstallModal('codebuddy_vscode', 'install');
+                const vcBtnDis = document.getElementById('imStartBtn').disabled, vcInfo = document.getElementById('modalBody').textContent;
+                closeModal();
+                window.__mockCodeHostReady = true;
+                await openInstallModal('codebuddy_vscode', 'install');
+                const vcNormal = {
+                    dirInput: !!document.getElementById('imDirInput'), btnDis: document.getElementById('imStartBtn').disabled,
+                    vsSel: !!document.getElementById('imVsInstance'), plugCls: (document.querySelector('.im-kind')||{}).className || ''
+                };
+                closeModal();
+                return { vsBtnDis, vsErr, vcBtnDis, vcHasMsg: vcInfo.includes('code.cmd'), vcNormal };
+            })()""")
+            print("host readiness gates:", host_block)
+            ok(host_block["vsBtnDis"] and host_block["vsErr"] and host_block["vcBtnDis"] and host_block["vcHasMsg"], f"host not ready gate failed: {host_block}")
+            ok(not host_block["vcNormal"]["dirInput"] and not host_block["vcNormal"]["btnDis"] and not host_block["vcNormal"]["vsSel"] and "plug" in host_block["vcNormal"]["plugCls"], f"codebuddy_vscode modal: {host_block['vcNormal']}")
+
+            # 纯账号插件导入预览：files 为空且给出能力差异警告，不崩溃
+            prev_keyless = evj(p, """(async function(){
+                const kEl = document.getElementById('key');
+                kEl.value = 'sk-evanone-demo-key-00009f2c'; kEl.dispatchEvent(new Event('input', {bubbles: true}));
+                await new Promise(r => setTimeout(r, 150));
+                selected = new Set(['codebuddy_vs']);
+                renderTargets();
+                document.getElementById('previewBtn').click();
+                await new Promise(r => setTimeout(r, 500));
+                const open = !document.getElementById('overlay').hidden;
+                const txt = document.getElementById('modalBody').textContent || '';
+                const hasWarn = txt.includes('官方账号登录') || txt.includes('能力差异');
+                const sub = document.getElementById('modalSub').textContent || '';
+                closeModal();
+                selected.clear(); renderTargets();
+                return { open, hasWarn, sub, txt: txt.slice(0, 200) };
+            })()""")
+            print("codebuddy_vs preview:", prev_keyless)
+            ok(prev_keyless["open"] and prev_keyless["hasWarn"] and "0 处" in prev_keyless["sub"], f"codebuddy_vs preview mismatch: {prev_keyless}")
 
             # 打开本地路径 + 不改动勾选
             op = evj(p, """(async function(){
@@ -455,7 +633,7 @@ def main():
     if failures:
         print("FAILURES:", failures)
         sys.exit(1)
-    print("ALL v0.7 TOOLMGR / THIRDPARTY / BUTTON MATRIX CHECKS PASSED")
+    print("ALL v0.8 TOOLMGR / SPECIAL EDITIONS / THIRDPARTY / BUTTON MATRIX CHECKS PASSED")
 
 
 if __name__ == "__main__":
