@@ -1,8 +1,8 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" alt="Evanone Connect 图标" width="84" />
   <h1>Evanone Connect</h1>
-  <p><strong>一个 Windows 桌面应用，统一安装、更新、启动与配置 44 款本地 AI 编程工具。</strong></p>
-  <p>覆盖工具全生命周期管理，并提供精准、可回滚的 API Key、接口地址与模型配置。</p>
+  <p><strong>一个 Windows 桌面应用，统一安装、更新、启动与配置 44 款本地 AI 应用与开发工具。</strong></p>
+  <p>覆盖 CLI、桌面客户端与编辑器插件的全生命周期管理，并提供精准、可回滚的 API Key、接口地址与模型配置。</p>
   <p><a href="README.en.md">English</a> · <a href="#快速开始">快速开始</a> · <a href="docs/SUPPORTED-TOOLS.md">支持的工具</a> · <a href="docs/GUIDE.zh-CN.md">详细指南</a></p>
   <p>
     <img src="https://img.shields.io/badge/版本-0.8.6-blue" alt="版本 0.8.6" />

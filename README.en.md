@@ -1,8 +1,8 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" alt="Evanone Connect logo" width="84" />
   <h1>Evanone Connect</h1>
-  <p><strong>Install, update, launch and configure 44 AI coding tools from one Windows app.</strong></p>
-  <p>Version-aware lifecycle management for local AI developer tools — plus precise, reversible API key, endpoint and model setup.</p>
+  <p><strong>Install, update, launch and configure 44 local AI apps and developer tools from one Windows app.</strong></p>
+  <p>Version-aware lifecycle management for CLI tools, desktop apps and editor extensions — plus precise, reversible API key, endpoint and model setup.</p>
   <p><a href="#quick-start">Quick Start</a> · <a href="docs/SUPPORTED-TOOLS.md">Supported Tools</a> · <a href="docs/GUIDE.zh-CN.md">详细文档（中文）</a> · <a href="README.md">简体中文</a></p>
   <p>
     <img src="https://img.shields.io/badge/version-0.8.6-blue" alt="Version 0.8.6" />
