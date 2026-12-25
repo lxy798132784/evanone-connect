@@ -26,5 +26,5 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Evanone Connect ${{ github.ref_name }}'
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
