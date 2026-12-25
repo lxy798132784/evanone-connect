@@ -1,6 +1,6 @@
 # 详细使用与实现指南（中文）
 
-本文是 Evanone Connect 的中文详细参考，覆盖凭证来源、模型勾选、自定义写入规则、安装探测与版本规则、各客户端写入格式及安全机制。快速入门请看 [README.zh-CN.md](../README.zh-CN.md)，英文入口见 [README.md](../README.md)，44 张卡片的结构化清单见 [SUPPORTED-TOOLS.md](SUPPORTED-TOOLS.md)。
+本文是 Evanone Connect 的中文详细参考，覆盖凭证来源、模型勾选、自定义写入规则、安装探测与版本规则、各客户端写入格式及安全机制。快速入门请看 [README.md](../README.md)，英文入口见 [README.en.md](../README.en.md)，44 张卡片的结构化清单见 [SUPPORTED-TOOLS.md](SUPPORTED-TOOLS.md)。
 
 
 ## 界面布局

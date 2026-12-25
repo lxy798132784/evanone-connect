@@ -6,7 +6,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = [
     ROOT / "README.md",
-    ROOT / "README.zh-CN.md",
+    ROOT / "README.en.md",
     ROOT / "CONTRIBUTING.md",
     ROOT / "SECURITY.md",
     *sorted((ROOT / "docs").glob("*.md")),
