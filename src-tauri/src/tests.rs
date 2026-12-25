@@ -1181,6 +1181,98 @@ fn qwen_iflow_crush_config_merge_and_idempotent() {
 }
 
 #[test]
+fn workbuddy_versioned_layout_beats_stale_stub_and_registry() {
+    use crate::toolmgr::plans::{dir_from_reg_entry, find_msix_local, workbuddy_local_version, AppxInfo, RegApp};
+    let base = std::env::temp_dir().join(format!("ec-wb-ver-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let v512 = base.join("versions").join("5.12.2");
+    let v513 = base.join("versions").join("5.13.2");
+    let stub513 = base.join("versions").join(".5.13.2.stub");
+    let incomplete = base.join("versions").join("9.9.9");
+    std::fs::create_dir_all(&v512).unwrap();
+    std::fs::create_dir_all(&v513).unwrap();
+    std::fs::create_dir_all(&stub513).unwrap();
+    std::fs::create_dir_all(&incomplete).unwrap();
+    std::fs::write(v512.join("WorkBuddy-app.exe"), b"old").unwrap();
+    std::fs::write(v513.join("WorkBuddy-app.exe"), b"new").unwrap();
+    std::fs::write(stub513.join("WorkBuddy.exe"), b"stub").unwrap();
+    // incomplete 目录故意不放主程序，不能被误判为 9.9.9
+
+    assert_eq!(workbuddy_local_version("5.12.2", base.to_str().unwrap()), "5.13.2");
+    assert_eq!(workbuddy_local_version("5.14.0", base.to_str().unwrap()), "5.14.0");
+    assert_eq!(workbuddy_local_version("5.12.2", "C:/nonexistent-wb-dir"), "5.12.2");
+
+    // DisplayIcon 带 ,0 后缀也能解析出安装根目录
+    let reg = RegApp {
+        key_name: "WorkBuddy".into(),
+        display_name: "WorkBuddy 5.12.2".into(),
+        version: "5.12.2".into(),
+        install_location: String::new(),
+        display_icon: format!("{},0", base.join("WorkBuddy.exe").display()),
+        uninstall_string: format!("\"{}\\Uninstall WorkBuddy.exe\" /allusers", base.display()),
+        quiet_uninstall_string: String::new(),
+    };
+    assert_eq!(dir_from_reg_entry(&reg).as_deref(), Some(base.as_path()));
+
+    // 同时存在旧直装包与新 Store 包时取最高版本
+    let appx = vec![
+        AppxInfo { name: "Claude".into(), full_name: "Claude_1.18286.0.0_x64__pzs8sxrjxfjjc".into(), version: "1.18286.0.0".into(), install_location: String::new() },
+        AppxInfo { name: "AnthropicPBC.Claude".into(), full_name: "AnthropicPBC.Claude_19.56994.1.0_x64__fnn82j28hfe8t".into(), version: "19.56994.1.0".into(), install_location: String::new() },
+    ];
+    assert_eq!(find_msix_local("claude_desktop", &appx).map(|a| a.version), Some("19.56994.1.0".into()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn multi_copy_cli_registry_and_plugins_pick_consistent_best() {
+    use crate::toolmgr::plans::{best_desktop_reg_entry, find_edition, DetectCache, RegApp};
+    let base = std::env::temp_dir().join(format!("ec-multi-ver-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mk_npm_copy = |name: &str, ver: &str| {
+        let root = base.join(name);
+        let pkg_dir = root.join("node_modules").join("@qwen-code/qwen-code");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(pkg_dir.join("package.json"), format!("{{\"version\":\"{ver}\"}}")).unwrap();
+        std::fs::write(root.join("qwen.cmd"), "@echo off\r\n").unwrap();
+        root
+    };
+    let p_old = mk_npm_copy("prefix_old", "0.1.5");
+    let p_new = mk_npm_copy("prefix_new", "0.3.2");
+    let p_mid = mk_npm_copy("prefix_mid", "0.2.0");
+
+    let ed = find_edition("qwen_code", "cli").unwrap();
+    let mut cache = DetectCache::new();
+    // 记录目录里旧版在前，仍应报告本机所有已知副本中版本最高的 0.3.2 与对应前缀目录
+    let dirs = vec![p_old.clone(), p_new.clone(), p_mid.clone()];
+    let got = cache.detect_local_scoped(std::path::Path::new("C:/fake-home"), "qwen_code", &ed, &dirs, true);
+    assert!(got.installed);
+    assert_eq!(got.version, "0.3.2");
+    assert_eq!(std::path::PathBuf::from(&got.install_dir), p_new);
+
+    // 仅限定在刚安装/更新的目录时，不被其它前缀更高版本干扰
+    let scoped = cache.detect_local_scoped(std::path::Path::new("C:/fake-home"), "qwen_code", &ed, std::slice::from_ref(&p_old), true);
+    assert_eq!(scoped.version, "0.1.5");
+    assert_eq!(std::path::PathBuf::from(&scoped.install_dir), p_old);
+
+    // 注册表多卸载项并存取版本最高项
+    let mk_reg = |name: &str, ver: &str| RegApp {
+        key_name: name.into(),
+        display_name: name.into(),
+        version: ver.into(),
+        install_location: format!("D:\\{name}"),
+        display_icon: String::new(),
+        uninstall_string: format!("D:\\{name}\\uninstall.exe"),
+        quiet_uninstall_string: String::new(),
+    };
+    let regs = vec![mk_reg("DSH NEXT 2.0.28-next", "2.0.28-next"), mk_reg("DSH NEXT 2.0.29-next", "2.0.29-next"), mk_reg("DSH Desktop 9.9.9", "9.9.9")];
+    let best = best_desktop_reg_entry("dsh", "next", &regs).unwrap();
+    assert_eq!(best.version, "2.0.29-next");
+    let best_desk = best_desktop_reg_entry("dsh", "desktop", &regs).unwrap();
+    assert_eq!(best_desk.version, "9.9.9");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn agy_gateway_merge_and_idempotent() {
     let home = tmp_home("agy");
     let p = home.join(".gemini").join("config").join("config.json");

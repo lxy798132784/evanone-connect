@@ -256,26 +256,6 @@ pub fn find_bin_on_path(bin_name: &str, home: &Path) -> Option<PathBuf> {
     None
 }
 
-fn find_npm_shim_on_path(bin_name: &str, home: &Path) -> Option<PathBuf> {
-    let eff = current_effective_path(home);
-    let mut dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    for d in eff.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let p = PathBuf::from(d);
-        if !dirs.contains(&p) {
-            dirs.push(p);
-        }
-    }
-    for d in dirs {
-        for ext in ["cmd", "bat", "ps1"] {
-            let p = d.join(format!("{bin_name}.{ext}"));
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
 /// 从找到的可执行文件路径反推用户意义上的「安装目录」。
 fn install_root_from_bin(bin: &Path, bin_subdir: &str) -> PathBuf {
     let parent = bin.parent().unwrap_or_else(|| Path::new(""));
@@ -511,8 +491,9 @@ pub fn fetch_latest_version(_home: &Path, app_id: &str, ed: &EditionSpec, mirror
         }
         MethodKind::AntigravityDesktop => {
             let html = get_text("https://antigravity.google/download", 20)?;
-            let (ver, _) = antigravity_desktop_link(&html)?;
-            Ok(Some(ver))
+            let (ver_build, _) = antigravity_desktop_link(&html)?;
+            // 与安装时记录口径一致：URL 目录段形如 2.43.1-4643048328658944，展示纯语义版本 2.43.1
+            Ok(Some(ver_build.split('-').next().unwrap_or(&ver_build).to_string()))
         }
         MethodKind::ZcodeDesktop => {
             let html = get_text("https://zcode.z.ai/cn/docs/install", 20)?;
@@ -837,7 +818,12 @@ pub fn dir_from_reg_entry(r: &RegApp) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let icon = clean(&r.display_icon);
+    let raw_icon = clean(&r.display_icon);
+    // DisplayIcon 常带 ",0" 等图标索引后缀，如 "D:\App\WorkBuddy.exe,0"
+    let icon = match raw_icon.rsplit_once(',') {
+        Some((head, tail)) if !tail.trim().is_empty() && tail.trim().chars().all(|c| c.is_ascii_digit()) => head.trim().to_string(),
+        _ => raw_icon,
+    };
     if icon.to_ascii_lowercase().ends_with(".exe") {
         let p = PathBuf::from(icon);
         if p.is_file() {
@@ -946,12 +932,224 @@ pub fn find_msix_all(app_id: &str, appx: &[AppxInfo]) -> Vec<AppxInfo> {
 }
 
 pub fn find_msix_local(app_id: &str, appx: &[AppxInfo]) -> Option<AppxInfo> {
-    let candidates = find_msix_all(app_id, appx);
-    candidates
-        .iter()
-        .find(|a| a.name == "AnthropicPBC.Claude")
-        .or_else(|| candidates.first())
-        .cloned()
+    // 同一产品可能同时存在直装 MSIX 与 Store MSIX 两个包（如 Claude 的 Claude_1.x 与 AnthropicPBC.Claude_19.x），
+    // 固定偏好某一名称可能取到陈旧旧包；统一取版本号最高者。
+    find_msix_all(app_id, appx)
+        .into_iter()
+        .max_by(|a, b| version_cmp(&a.version, &b.version))
+}
+
+/// 校验是否为纯数字点分版本（可带预发布后缀），避免把普通目录名当版本号。
+fn is_clean_ver_token(s: &str) -> bool {
+    extract_version_token(s).as_deref() == Some(s) && s.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+}
+
+/// WorkBuddy 新版采用版本子目录布局：`<root>\versions\<ver>\WorkBuddy-app.exe`（以及 `.versions\.<ver>.stub\WorkBuddy.exe`）。
+/// 原地热升级后根目录启动器 `WorkBuddy.exe` 与注册表 `DisplayVersion` 可能仍停留在旧版（如根 stub 5.12.2、实际运行 5.13.2），
+/// 因此直接扫描 `versions` 下带主程序的版本目录，取最高真实版本；无匹配目录时回退空串由调用方使用注册表版本。
+pub fn workbuddy_versioned_dir_version(install_root: &Path) -> String {
+    let mut best = String::new();
+    let Ok(rd) = fs::read_dir(install_root.join("versions")) else { return best };
+    for ent in rd.flatten() {
+        let dir = ent.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let raw = ent.file_name().to_string_lossy().to_string();
+        let (ver, marker_ok) = if let Some(inner) = raw.strip_prefix('.').and_then(|s| s.strip_suffix(".stub")) {
+            (inner.to_string(), dir.join("WorkBuddy.exe").is_file())
+        } else {
+            (raw, dir.join("WorkBuddy-app.exe").is_file())
+        };
+        if marker_ok && is_clean_ver_token(&ver) && (best.is_empty() || version_cmp(&ver, &best).is_gt()) {
+            best = ver;
+        }
+    }
+    best
+}
+
+pub fn workbuddy_local_version(reg_version: &str, install_dir: &str) -> String {
+    let dir_ver = if install_dir.trim().is_empty() { String::new() } else { workbuddy_versioned_dir_version(Path::new(install_dir)) };
+    max_ver_pick(&dir_ver, reg_version.trim())
+}
+
+fn max_ver_pick(a: &str, b: &str) -> String {
+    if a.trim().is_empty() {
+        return b.trim().to_string();
+    }
+    if b.trim().is_empty() {
+        return a.trim().to_string();
+    }
+    if version_cmp(a, b).is_gt() { a.trim().to_string() } else { b.trim().to_string() }
+}
+
+/// 同一桌面软件可能有多个注册表卸载项（多版本并存、每用户+全机器各装一份）。
+/// 统一选有效版本号最高的一项（版本相同保留先出现项），保证卡片识别与版本探测选中同一安装。
+pub fn best_desktop_reg_entry<'a>(app_id: &str, edition_id: &str, reg_apps: &'a [RegApp]) -> Option<&'a RegApp> {
+    let mut best: Option<(&'a RegApp, String)> = None;
+    for r in reg_apps {
+        if !desktop_reg_matches(app_id, edition_id, &r.display_name, &r.uninstall_string) {
+            continue;
+        }
+        let eff_ver = if app_id == "workbuddy" {
+            let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            workbuddy_local_version(&r.version, &dir)
+        } else {
+            r.version.trim().to_string()
+        };
+        let replace = match &best {
+            None => true,
+            Some((_, bv)) => version_cmp(&eff_ver, bv).is_gt(),
+        };
+        if replace {
+            best = Some((r, eff_ver));
+        }
+    }
+    best.map(|(r, _)| r)
+}
+
+/// 从目录中读取 npm 包 package.json 的版本号。
+pub fn npm_pkg_version_at(root: &Path, pkg: &str) -> String {
+    fs::read_to_string(root.join("node_modules").join(pkg).join("package.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(|s| s.trim().to_string()))
+        .unwrap_or_default()
+}
+
+/// 在单个目录中查找指定命令的候选启动器：优先 .cmd/.exe，避免同一前缀下 .cmd 与 .bat 重复计为多份安装。
+fn find_bin_in_dir_single(base: &Path, bin_name: &str, is_npm: bool, npm_root_ok: bool) -> Option<PathBuf> {
+    if bin_name.is_empty() {
+        return None;
+    }
+    let exts: &[&str] = if is_npm { &["cmd", "bat", "ps1", "exe"] } else { &["exe", "cmd", "bat", "ps1"] };
+    for ext in exts {
+        let p = base.join(format!("{bin_name}.{ext}"));
+        if !p.is_file() {
+            continue;
+        }
+        if is_npm && *ext == "exe" && !npm_root_ok {
+            continue;
+        }
+        return Some(p);
+    }
+    if !is_npm {
+        let p = base.join(bin_name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn norm_dir_key(p: &Path) -> String {
+    p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase()
+}
+
+fn push_unique_dir(v: &mut Vec<PathBuf>, d: &Path) {
+    if d.as_os_str().is_empty() {
+        return;
+    }
+    let key = norm_dir_key(d);
+    if key.is_empty() || key == "\\" || key.ends_with(':') {
+        return;
+    }
+    if !v.iter().any(|x| norm_dir_key(x) == key) {
+        v.push(d.to_path_buf());
+    }
+}
+
+/// 通用 CLI 多副本版本解析：扫描记录目录、默认目录、所有 PATH 目录（以及 %APPDATA%\\npm），
+/// 每个安装前缀只计一次；优先取语义版本最高的一份，版本相同（或均未知）时按传入目录顺序（记录 > 默认 > PATH）取先者。
+fn detect_cli_multi(
+    home: &Path,
+    app_id: &str,
+    ed: &EditionSpec,
+    preferred_dirs: &[PathBuf],
+    restrict_to_preferred: bool,
+    probe_version: bool,
+) -> LocalInstall {
+    let is_npm = matches!(ed.method, MethodKind::Npm { .. });
+    let pkg = match &ed.method {
+        MethodKind::Npm { pkg, .. } => *pkg,
+        _ => "",
+    };
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    for d in preferred_dirs {
+        push_unique_dir(&mut search_dirs, d);
+    }
+    if !restrict_to_preferred {
+        push_unique_dir(&mut search_dirs, &default_dir_for(home, app_id, ed));
+        for seg in current_effective_path(home).split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            push_unique_dir(&mut search_dirs, Path::new(seg));
+        }
+        if is_npm {
+            push_unique_dir(&mut search_dirs, &home.join("AppData/Roaming/npm"));
+        }
+    }
+
+    // (root, version)
+    let mut candidates: Vec<(PathBuf, String)> = Vec::new();
+    let mut seen_roots: Vec<String> = Vec::new();
+    let mut query_budget = 16usize;
+    for d in &search_dirs {
+        let base = if ed.bin_subdir.is_empty() { d.clone() } else { d.join(ed.bin_subdir) };
+        let root = install_root_from_bin(&base.join(format!("{}.cmd", ed.bin_name)), ed.bin_subdir);
+        let pkg_dir_ok = if is_npm { !pkg.is_empty() && root.join("node_modules").join(pkg).is_dir() } else { true };
+        let Some(bin) = find_bin_in_dir_single(&base, ed.bin_name, is_npm, pkg_dir_ok) else { continue };
+        if is_npm {
+            // 非 cmd/bat/ps1 的启动器必须对应 node_modules 下的目标包，防止同名原生程序混入
+            let ext = bin.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let is_script = ext == "cmd" || ext == "bat" || ext == "ps1";
+            if !is_script && !pkg_dir_ok {
+                continue;
+            }
+            if is_script && !pkg_dir_ok {
+                // 若是标准 shim（脚本内引用 node_modules/<pkg>）也认可；杂散同名 cmd 跳过
+                let txt = fs::read_to_string(&bin).unwrap_or_default();
+                if !txt.replace('/', "\\").to_ascii_lowercase().contains(&pkg.to_ascii_lowercase()) {
+                    continue;
+                }
+            }
+        }
+        let rkey = norm_dir_key(&root);
+        if seen_roots.contains(&rkey) {
+            continue;
+        }
+        seen_roots.push(rkey);
+
+        let mut version = if is_npm { npm_pkg_version_at(&root, pkg) } else { String::new() };
+        if version.is_empty() && probe_version && query_budget > 0 {
+            version = query_bin_version(&bin, home).unwrap_or_default();
+            query_budget -= 1;
+        }
+        candidates.push((root, version.trim().to_string()));
+    }
+
+    if candidates.is_empty() {
+        return LocalInstall::default();
+    }
+    // 选最高非空版本；全部为空则选顺序最前者
+    let mut best_idx: Option<usize> = None;
+    for (i, c) in candidates.iter().enumerate() {
+        if c.1.is_empty() {
+            continue;
+        }
+        if let Some(b) = best_idx {
+            if version_cmp(&c.1, &candidates[b].1).is_gt() {
+                best_idx = Some(i);
+            }
+        } else {
+            best_idx = Some(i);
+        }
+    }
+    let idx = best_idx.unwrap_or(0);
+    let (root, version) = &candidates[idx];
+    LocalInstall {
+        installed: true,
+        version: version.clone(),
+        install_dir: root.to_string_lossy().to_string(),
+    }
 }
 
 /* ------------------------------ 本机已安装探测汇总 ------------------------------ */
@@ -989,14 +1187,19 @@ impl DetectCache {
     }
 
     pub fn detect_local(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf]) -> LocalInstall {
-        self.detect_local_impl(home, app_id, ed, recorded_dirs, true)
+        self.detect_local_impl(home, app_id, ed, recorded_dirs, true, false)
     }
 
     pub fn detect_local_fast(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf]) -> LocalInstall {
-        self.detect_local_impl(home, app_id, ed, recorded_dirs, false)
+        self.detect_local_impl(home, app_id, ed, recorded_dirs, false, false)
     }
 
-    fn detect_local_impl(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf], probe_version: bool) -> LocalInstall {
+    /// 指定安装根目录（如刚执行完安装/更新的目标目录）时，CLI 只探测这些目录内的副本，避免被机器上其它更高版本副本覆盖。
+    pub fn detect_local_scoped(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, dirs: &[PathBuf], restrict_cli_to_dirs: bool) -> LocalInstall {
+        self.detect_local_impl(home, app_id, ed, dirs, true, restrict_cli_to_dirs && !dirs.is_empty())
+    }
+
+    fn detect_local_impl(&mut self, home: &Path, app_id: &str, ed: &EditionSpec, recorded_dirs: &[PathBuf], probe_version: bool, restrict_cli_dirs: bool) -> LocalInstall {
         match &ed.method {
             MethodKind::WingetMsix { .. } => {
                 if let Some(a) = find_msix_local(app_id, &self.appx) {
@@ -1006,17 +1209,32 @@ impl DetectCache {
             }
             MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno
             | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup => {
-                for r in &self.reg_apps {
-                    if desktop_reg_matches(app_id, ed.id, &r.display_name, &r.uninstall_string) {
-                        let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                        return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
-                    }
+                if let Some(r) = best_desktop_reg_entry(app_id, ed.id, &self.reg_apps) {
+                    let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                    let version = if app_id == "workbuddy" {
+                        workbuddy_local_version(&r.version, &dir)
+                    } else {
+                        r.version.trim().to_string()
+                    };
+                    return LocalInstall { installed: true, version, install_dir: dir };
                 }
                 let _ = recorded_dirs;
                 return LocalInstall::default();
             }
             MethodKind::OpenCodeDesktop => {
-                return super::plugins::find_opencode_desktop_local(&self.reg_apps, recorded_dirs, &default_dir_for(home, app_id, ed));
+                let mut local = super::plugins::find_opencode_desktop_local(&self.reg_apps, recorded_dirs, &default_dir_for(home, app_id, ed));
+                if local.installed && (local.version.is_empty() || probe_version) && !local.install_dir.is_empty() {
+                    if let Some(exe) = super::plugins::find_opencode_desktop_exe(Path::new(&local.install_dir)) {
+                        let ev = self.file_version(&exe);
+                        // 若文件版本与注册表同主版本体系且更新，以文件版本为准（去除末尾 .0 仅在双方均无预发布后缀时）
+                        if local.version.is_empty() {
+                            local.version = ev;
+                        } else if !local.version.contains('-') && ev.strip_suffix(".0").map(|x| version_cmp(x, &local.version).is_gt()).unwrap_or(false) {
+                            local.version = ev.strip_suffix(".0").unwrap_or(&ev).to_string();
+                        }
+                    }
+                }
+                return local;
             }
             MethodKind::VsCodeExt { ext_id } => {
                 if let Some((dir, ver)) = super::plugins::find_vscode_ext_local(home, ext_id) {
@@ -1032,112 +1250,97 @@ impl DetectCache {
                 return LocalInstall::default();
             }
             MethodKind::CodebuddyNative => {
-                // 原生版绝不走 PATH，避免与 npm 版或同名脚本混淆
-                if let Some((dir, ver)) = super::plugins::find_codebuddy_native_local(home, recorded_dirs) {
-                    let exe = dir.join("codebuddy.exe");
-                    let version = if probe_version {
-                        query_bin_version(&exe, home).or_else(|| if ver.is_empty() { None } else { Some(ver) }).unwrap_or_default()
-                    } else { ver };
-                    return LocalInstall { installed: true, version, install_dir: dir.to_string_lossy().to_string() };
+                // 原生版绝不走 PATH，避免与 npm 版或同名脚本混淆；多个记录目录并存时取版本最高者
+                let mut dirs: Vec<PathBuf> = Vec::new();
+                for d in recorded_dirs {
+                    push_unique_dir(&mut dirs, d);
                 }
-                return LocalInstall::default();
+                if !restrict_cli_dirs {
+                    push_unique_dir(&mut dirs, &default_dir_for(home, app_id, ed));
+                }
+                let mut candidates: Vec<(PathBuf, String)> = Vec::new();
+                for d in dirs {
+                    let exe = d.join("codebuddy.exe");
+                    if !exe.is_file() {
+                        continue;
+                    }
+                    let marker = fs::read_to_string(d.join(".evanone-codebuddy-native-version")).unwrap_or_default().trim().to_string();
+                    let ver = if probe_version {
+                        query_bin_version(&exe, home).filter(|s| !s.trim().is_empty()).unwrap_or(marker)
+                    } else {
+                        marker
+                    };
+                    candidates.push((d, ver));
+                }
+                if candidates.is_empty() {
+                    return LocalInstall::default();
+                }
+                let mut best = 0usize;
+                for i in 0..candidates.len() {
+                    if candidates[i].1.is_empty() {
+                        continue;
+                    }
+                    if candidates[best].1.is_empty() || version_cmp(&candidates[i].1, &candidates[best].1).is_gt() {
+                        best = i;
+                    }
+                }
+                return LocalInstall { installed: true, version: candidates[best].1.clone(), install_dir: candidates[best].0.to_string_lossy().to_string() };
             }
             MethodKind::CcswitchZip => {
-                let mut candidates: Vec<PathBuf> = recorded_dirs.to_vec();
+                let mut dirs: Vec<PathBuf> = Vec::new();
+                for d in recorded_dirs {
+                    push_unique_dir(&mut dirs, d);
+                }
                 for r in &self.reg_apps {
                     if r.display_name.eq_ignore_ascii_case("CC Switch") {
                         if let Some(d) = dir_from_reg_entry(r) {
-                            if !candidates.iter().any(|x| x == &d) {
-                                candidates.push(d);
-                            }
+                            push_unique_dir(&mut dirs, &d);
                         }
                     }
                 }
-                candidates.push(default_dir_for(home, app_id, ed));
-                candidates.push(local_appdata(home).join("Programs/CC Switch"));
-                candidates.push(PathBuf::from("D:/CC Switch"));
-                for dir in candidates {
+                if !restrict_cli_dirs {
+                    push_unique_dir(&mut dirs, &default_dir_for(home, app_id, ed));
+                    push_unique_dir(&mut dirs, &local_appdata(home).join("Programs/CC Switch"));
+                    push_unique_dir(&mut dirs, Path::new("D:/CC Switch"));
+                }
+                let mut found: Vec<(PathBuf, String)> = Vec::new();
+                for dir in dirs {
                     let exe = dir.join("cc-switch.exe");
                     if exe.is_file() {
                         let ver = self.file_version(&exe);
-                        return LocalInstall { installed: true, version: ver, install_dir: dir.to_string_lossy().to_string() };
+                        found.push((dir, ver));
                     }
                 }
-                // 若注册表里有 CC Switch（MSI 安装），也视为已安装，更新走便携覆盖到该目录
-                for r in &self.reg_apps {
-                    if r.display_name.eq_ignore_ascii_case("CC Switch") {
-                        let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                        return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
+                if !found.is_empty() {
+                    let mut best = 0usize;
+                    for i in 0..found.len() {
+                        if found[i].1.is_empty() {
+                            continue;
+                        }
+                        if found[best].1.is_empty() || version_cmp(&found[i].1, &found[best].1).is_gt() {
+                            best = i;
+                        }
                     }
+                    let (dir, ver) = &found[best];
+                    if !ver.is_empty() || best == 0 {
+                        return LocalInstall { installed: true, version: ver.clone(), install_dir: dir.to_string_lossy().to_string() };
+                    }
+                }
+                // 若注册表里有 CC Switch（MSI 安装），也视为已安装，取版本最高项，更新走便携覆盖到该目录
+                let mut reg_best: Option<&RegApp> = None;
+                for r in self.reg_apps.iter().filter(|r| r.display_name.eq_ignore_ascii_case("CC Switch")) {
+                    if reg_best.map(|b| version_cmp(&r.version, &b.version).is_gt()).unwrap_or(true) {
+                        reg_best = Some(r);
+                    }
+                }
+                if let Some(r) = reg_best {
+                    let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                    return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
                 }
                 return LocalInstall::default();
             }
             _ => {
-                // CLI：依次查记录目录、默认目录、PATH；npm 版额外校验确实是 npm 布局而非原生 .exe 同名文件
-                let is_npm = matches!(ed.method, MethodKind::Npm { .. });
-                let npm_pkg_ok = |b: &Path, root: &Path| -> bool {
-                    if !is_npm {
-                        return true;
-                    }
-                    if let MethodKind::Npm { pkg, .. } = &ed.method {
-                        if root.join("node_modules").join(pkg).is_dir() {
-                            return true;
-                        }
-                    }
-                    let ext = b.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                    ext == "cmd" || ext == "bat" || ext == "ps1"
-                };
-                let mut dirs: Vec<PathBuf> = recorded_dirs.to_vec();
-                let def_dir = default_dir_for(home, app_id, ed);
-                if !dirs.iter().any(|x| x == &def_dir) {
-                    dirs.push(def_dir);
-                }
-                let mut found_bin: Option<PathBuf> = None;
-                let mut found_root: Option<PathBuf> = None;
-                for d in &dirs {
-                    if let Some(b) = find_bin_in_dir(d, ed.bin_subdir, ed.bin_name) {
-                        let root = install_root_from_bin(&b, ed.bin_subdir);
-                        if npm_pkg_ok(&b, &root) {
-                            found_root = Some(root);
-                            found_bin = Some(b);
-                            break;
-                        }
-                    }
-                }
-                if found_bin.is_none() {
-                    // PATH 上可能既有原生 .exe 又有 .cmd，find_bin_on_path 按 exe/cmd/bat 顺序查找，此处对 npm 显式再查一次 .cmd
-                    let b_opt = if is_npm { find_npm_shim_on_path(ed.bin_name, home) } else { find_bin_on_path(ed.bin_name, home) };
-                    if let Some(b) = b_opt {
-                        let root = install_root_from_bin(&b, ed.bin_subdir);
-                        if npm_pkg_ok(&b, &root) {
-                            found_root = Some(root);
-                            found_bin = Some(b);
-                        }
-                    }
-                }
-                let Some(bin) = found_bin else { return LocalInstall::default() };
-                let root = found_root.unwrap_or_else(|| local_appdata(home));
-
-                // npm 包优先直接读 package.json（秒回、无需起子进程）
-                let mut version = String::new();
-                if let MethodKind::Npm { pkg, .. } = &ed.method {
-                    let pkg_json = root.join("node_modules").join(pkg).join("package.json");
-                    if let Ok(raw) = fs::read_to_string(&pkg_json) {
-                        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                            if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
-                                version = ver.to_string();
-                            }
-                        }
-                    }
-                }
-                if version.is_empty() && probe_version {
-                    version = query_bin_version(&bin, home).unwrap_or_default();
-                }
-                LocalInstall {
-                    installed: true,
-                    version,
-                    install_dir: root.to_string_lossy().to_string(),
-                }
+                return detect_cli_multi(home, app_id, ed, recorded_dirs, restrict_cli_dirs, probe_version);
             }
         }
     }

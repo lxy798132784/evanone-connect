@@ -112,6 +112,24 @@
   - **Crush CLI（Charm 开源，`crush`）**：npm `@charmland/crush`（postinstall 拉取官方预编译二进制）。写 `~/.config/crush/crush.json`（遵循 `XDG_CONFIG_HOME`）：`providers.evanone`（`type: "openai-compat"`、`base_url`、`api_key`、带 `context_window`/`default_max_tokens` 的 `models`）并设 `models.large/small` 默认模型指向。
   - **调研后暂不建议强行接入的方向**：Grok Build 桌面版（Agents Window）与 Trae 桌面 IDE 以各自官方账号生态为主、第三方 BYOK/自定义 Base URL 通道受限或与 CLI 配置链路不同；OpenAI 协议 BYOK 接入已由 Grok Build CLI、Qwen Code、iFlow、Crush 等明确支持自定义接口的工具覆盖。安装包与配置 schema 均已对照官方文档/源码确认后才落地。
 
+### 2.11 本机版本号准确性校准（v0.8.6）
+
+- **修复 WorkBuddy 本机版本误读旧版（如实际 5.13.2 却显示 5.12.2）**：WorkBuddy 采用 `versions\<版本号>\WorkBuddy-app.exe` 版本子目录布局，原地热升级后根目录启动器 `WorkBuddy.exe`（如 5.12.2）与注册表 `DisplayVersion` 可能仍停留在旧值。现改为扫描安装根目录 `versions\` 下带 `WorkBuddy-app.exe`（及 `.<ver>.stub\WorkBuddy.exe`）的真实版本目录并取最高版本，与注册表 `DisplayVersion` 比较后取高者；不再误报「有新版本 5.13.2」。
+- **MSIX 本机版本取最高包版本**：同一机器同时装有直装 MSIX 与 Store MSIX 时（如 Claude 的 `Claude_1.18xxx` 旧包与 `AnthropicPBC.Claude_19.x` 商店包），不再写死偏好某一包名，统一按 `version_cmp` 取最高版本，避免取到未再使用的旧包。
+- **Antigravity 桌面版最新版本号去掉构建后缀**：官网下载链接目录段为 `2.43.1-4643048328658944`，安装时记录口径与程序版本均为 `2.43.1`，`fetch_latest_version` 同步截取 `-` 前的纯语义版本，卡片「有新版本」徽标不再显示超长构建串。
+- **其它健壮性补齐**：`dir_from_reg_entry` 正确剥离 `DisplayIcon` 的 `,0` 图标索引后缀以定位安装目录；OpenCode 桌面版在目录兜底识别为已安装但注册表无版本号时，补读主程序 `ProductVersion`。
+- **本机 8 个已安装项逐一核对口径**：Claude 桌面版取 MSIX 包版本（当前商店包 `19.56994.1.0` 新于直装渠道 `19.39161.7`，不误报降级更新）、Codex 桌面版取 `OpenAI.Codex` MSIX 包版本（排除 `OpenAI.CodexPrimaryRuntime` 运行时包）、Codex++ 与 DSH NEXT 取注册表 `DisplayVersion`（已与主程序 `FileVersion` 交叉核对一致）、CodeBuddy VS 插件取所有 VS 实例 `extension.vsixmanifest` 的最高版本、CC Switch 取主程序 `ProductVersion`、Antigravity 取注册表版本。
+
+### 2.12 本机多版本/多副本并存探测规则（v0.8.6）
+
+针对同一工具在本地装了多份（不同安装目录、每用户/全机器重复安装、多个 npm 前缀、便携版多副本、插件旧目录残留等）的情况，统一本地版本读取口径，避免「随便拿第一个命中项」导致的版本与目录错位：
+
+- **注册表桌面软件（NSIS / Inno 等）**：收集所有匹配 `desktop_reg_matches` 的卸载项，按有效版本号取最高项（WorkBuddy 用 `versions\\` 目录修正后的版本比较），卡片状态 `desktop_reg_state` 与版本探测 `detect_local` 共用同一 `best_desktop_reg_entry`，保证显示的安装目录就是该版本所在目录；`DisplayIcon` 支持 `xxx.exe,0` 后缀解析。
+- **CLI（npm 与原生二进制）**：候选目录覆盖全部记录目录、默认目录、合并后有效 PATH 的所有目录（npm 额外补 `%APPDATA%\\npm`）。按安装前缀去重，每个前缀只算一个副本；npm 包校验 `node_modules/<pkg>` 或 shim 内容指向目标包以防同名原生程序混入。优先读 `package.json`（npm）或执行 `--version`（上限 16 次防极端 PATH 卡慢），取**最高非空版本**及其 `install_dir`；版本均未知时回退目录优先级（记录 > 默认 > PATH）。卡片 `cli_state` 的 npm 安装目录同样按 `package.json` 最高版本选择，卡片「启动」打开的命令与徽标版本对应同一前缀。安装/更新前后的 `version_before` / 版本回写通过 `detect_local_scoped` **锁定本次目标安装目录**，不会被机器上另一份更高版本覆盖记录。
+- **便携 / 特殊目录客户端**：CC Switch 对全部记录目录、注册表目录、默认目录与常见目录中的 `cc-switch.exe` 读取 `ProductVersion` 并取最高；CodeBuddy 原生 CLI 对多个候选目录的版本标记与 `--version` 取最高；OpenCode 桌面版注册表多卸载项取最高版本，无版本号时补读主程序 `ProductVersion`。
+- **VS Code 插件**：过滤 `.obsolete` 已废弃目录并在目录内取最高版本（原有），进一步改为跨 `VSCODE_EXTENSIONS` 与默认 `~/.vscode/extensions` **所有扩展根目录**取最高版本（原先命中第一个非空根目录即返回）。VS 插件原本就是跨所有 VS 实例与配置目录的 `extension.vsixmanifest` 取最高版本。
+- **MSIX 包**：排除 `PrimaryRuntime` 等运行时包后，同一产品多个包（如直装 `Claude` 与商店 `AnthropicPBC.Claude`）按 `Version` 取最高。
+
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
 本机共 **44 张独立版本卡片**（覆盖 25 个产品/项目的 44 个独立版本形态）：
@@ -216,7 +234,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.5_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.5_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.6_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.6_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

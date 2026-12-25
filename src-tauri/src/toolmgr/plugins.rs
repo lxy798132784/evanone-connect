@@ -266,17 +266,32 @@ pub fn find_vscode_ext_in_dir(ext_root: &Path, ext_id: &str) -> Option<(PathBuf,
 }
 
 pub fn find_vscode_ext_local(home: &Path, ext_id: &str) -> Option<(PathBuf, String)> {
+    // 多个扩展根目录并存（自定义 VSCODE_EXTENSIONS + 默认 ~/.vscode/extensions）时取版本最高的一份
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Some(custom) = std::env::var_os("VSCODE_EXTENSIONS").filter(|s| !s.is_empty()) {
-        roots.push(PathBuf::from(custom));
-    }
-    roots.push(home.join(".vscode").join("extensions"));
-    for r in roots {
-        if let Some(found) = find_vscode_ext_in_dir(&r, ext_id) {
-            return Some(found);
+        for p in std::env::split_paths(&custom) {
+            if !roots.contains(&p) {
+                roots.push(p);
+            }
         }
     }
-    None
+    let def_root = home.join(".vscode").join("extensions");
+    if !roots.contains(&def_root) {
+        roots.push(def_root);
+    }
+    let mut best: Option<(PathBuf, String)> = None;
+    for r in roots {
+        if let Some((dir, ver)) = find_vscode_ext_in_dir(&r, ext_id) {
+            let replace = match &best {
+                None => true,
+                Some((_, bv)) => version_cmp(&ver, bv).is_gt(),
+            };
+            if replace {
+                best = Some((dir, ver));
+            }
+        }
+    }
+    best
 }
 
 pub fn install_vscode_ext(ctx: &ExecCtx, ext_id: &str) -> Result<(String, String), String> {
@@ -727,15 +742,23 @@ pub fn find_codebuddy_native_local(home: &Path, recorded_dirs: &[PathBuf]) -> Op
     if !dirs.iter().any(|d| *d == def) {
         dirs.push(def);
     }
+    let mut best: Option<(PathBuf, String)> = None;
     for d in dirs {
         let exe = d.join("codebuddy.exe");
         if exe.is_file() {
-            let root = d.clone();
             let ver = fs::read_to_string(d.join(".evanone-codebuddy-native-version")).unwrap_or_default().trim().to_string();
-            return Some((root, ver));
+            let replace = match &best {
+                None => true,
+                Some((_, bv)) if bv.is_empty() => !ver.is_empty(),
+                Some((_, bv)) if !ver.is_empty() => version_cmp(&ver, bv).is_gt(),
+                _ => false,
+            };
+            if replace {
+                best = Some((d, ver));
+            }
         }
     }
-    None
+    best
 }
 
 pub fn install_codebuddy_native(ctx: &ExecCtx) -> Result<(String, String), String> {
@@ -847,11 +870,9 @@ pub fn find_opencode_desktop_exe(dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn find_opencode_desktop_local(reg_apps: &[RegApp], recorded_dirs: &[PathBuf], def_dir: &Path) -> LocalInstall {
-    for r in reg_apps {
-        if desktop_reg_matches("opencode", "desktop", &r.display_name, &r.uninstall_string) {
-            let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-            return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
-        }
+    if let Some(r) = best_desktop_reg_entry("opencode", "desktop", reg_apps) {
+        let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        return LocalInstall { installed: true, version: r.version.clone(), install_dir: dir };
     }
     let mut dirs: Vec<PathBuf> = recorded_dirs.to_vec();
     if !dirs.iter().any(|d| *d == def_dir) {

@@ -474,6 +474,45 @@ fn cli_state(m: &Meta, home: &Path, bin_names: &[&str], extra_dirs: &[PathBuf], 
         if !dirs.contains(&def) {
             dirs.push(def);
         }
+        // npm 包可能在多个前缀下并存：收集所有候选前缀，按 package.json 版本取最高者（与版本徽标保持一致）
+        if let Some(pkg) = npm_pkg {
+            let mut roots: Vec<PathBuf> = dirs.clone();
+            let eff = crate::toolmgr::runtime::current_effective_path(home);
+            for seg in eff.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                let p = PathBuf::from(seg);
+                if !roots.contains(&p) {
+                    roots.push(p);
+                }
+            }
+            let roaming_npm = home.join("AppData/Roaming/npm");
+            if !roots.contains(&roaming_npm) {
+                roots.push(roaming_npm);
+            }
+            let mut best: Option<(PathBuf, String)> = None;
+            for r in roots {
+                let sub = if ed.bin_subdir.is_empty() { r.clone() } else { r.join(&ed.bin_subdir) };
+                let has_pkg_dir = r.join("node_modules").join(pkg).is_dir();
+                let matched = bin_names.iter().any(|bn| {
+                    ["cmd", "bat", "ps1"].iter().any(|ext| sub.join(format!("{bn}.{ext}")).is_file()) || (has_pkg_dir && sub.join(format!("{bn}.exe")).is_file())
+                });
+                if !matched {
+                    continue;
+                }
+                let ver = crate::toolmgr::plans::npm_pkg_version_at(&r, pkg);
+                let replace = match &best {
+                    None => true,
+                    Some((_, bv)) if bv.is_empty() => !ver.is_empty(),
+                    Some((_, bv)) if !ver.is_empty() => crate::toolmgr::plans::version_cmp(&ver, bv).is_gt(),
+                    _ => false,
+                };
+                if replace {
+                    best = Some((r, ver));
+                }
+            }
+            if let Some((root, _)) = best {
+                return (true, root.to_string_lossy().to_string());
+            }
+        }
         for d in &dirs {
             for bn in bin_names {
                 if let Some(b) = crate::toolmgr::plans::find_bin_in_dir(d, ed.bin_subdir, bn) {
@@ -508,13 +547,9 @@ fn cli_state(m: &Meta, home: &Path, bin_names: &[&str], extra_dirs: &[PathBuf], 
 }
 
 fn desktop_reg_state(app_id: &str, edition_id: &str, reg_apps: &[crate::toolmgr::plans::RegApp]) -> Option<(bool, String)> {
-    for r in reg_apps {
-        if crate::toolmgr::plans::desktop_reg_matches(app_id, edition_id, &r.display_name, &r.uninstall_string) {
-            let dir = crate::toolmgr::plans::dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-            return Some((true, dir));
-        }
-    }
-    None
+    let r = crate::toolmgr::plans::best_desktop_reg_entry(app_id, edition_id, reg_apps)?;
+    let dir = crate::toolmgr::plans::dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    Some((true, dir))
 }
 
 fn state_for_card(m: &Meta, home: &Path, env: &Env, reg_apps: &[crate::toolmgr::plans::RegApp], records: &[(String, String, PathBuf)]) -> (bool, String) {

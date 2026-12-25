@@ -409,7 +409,7 @@ pub fn start_task_with_opts(
 
         let version_before = {
             let mut cache = DetectCache::new();
-            cache.detect_local(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) }).version
+            cache.detect_local_scoped(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) }, true).version
         };
         update_task(&tid, |t| {
             t.version_before = version_before.clone();
@@ -440,7 +440,7 @@ pub fn start_task_with_opts(
                 let mut after_ver = ver_from_exec.clone();
                 let mut after_dir = if install_root.as_os_str().is_empty() { String::new() } else { install_root.to_string_lossy().to_string() };
                 let mut cache = DetectCache::new();
-                let loc = cache.detect_local(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) });
+                let loc = cache.detect_local_scoped(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) }, true);
                 if loc.installed {
                     if !loc.install_dir.is_empty() {
                         after_dir = loc.install_dir.clone();
