@@ -1,7 +1,8 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" alt="Evanone Connect logo" width="84" />
   <h1>Evanone Connect</h1>
-  <p><strong>Configure API keys, endpoints and models for 44 local AI coding tools from one Windows desktop app.</strong></p>
+  <p><strong>Install, update, launch and configure 44 AI coding tools from one Windows app.</strong></p>
+  <p>Version-aware lifecycle management for local AI developer tools — plus precise, reversible API key, endpoint and model setup.</p>
   <p><a href="#quick-start">Quick Start</a> · <a href="docs/SUPPORTED-TOOLS.md">Supported Tools</a> · <a href="docs/GUIDE.zh-CN.md">详细文档（中文）</a> · <a href="README.zh-CN.md">简体中文</a></p>
   <p>
     <img src="https://img.shields.io/badge/version-0.8.6-blue" alt="Version 0.8.6" />
@@ -10,6 +11,8 @@
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" />
   </p>
 </div>
+
+**Install &amp; Update** · **Launch &amp; Restart** · **Real Installed Version vs. Latest** · **Safe Uninstall** · **Preview / Backup / Rollback**
 
 **Keys stay on your machine.** Every import is previewed, backed up and one click away from rollback.
 
@@ -34,18 +37,21 @@
 
 Every AI coding CLI, desktop app and editor extension stores its provider settings in a different file: `settings.json`, `config.toml`, `.env`, YAML, JSON5, even a SQLite database. Switching endpoints or models usually means editing a dozen config files by hand and hoping none of them breaks.
 
-Evanone Connect treats each installed edition as its own **card**. It detects what is actually installed on your PC, fetches the models your endpoint exposes, previews the exact diff for each card, and writes only the keys it owns — with a backup and an undo entry for every import.
+Evanone Connect is more than a config editor: it manages the **whole lifecycle** of each installed edition — install, update, launch, restart, version check and clean uninstall — and then configures its API access safely.
+
+Each edition is its own **card**. The app detects what is actually installed on your PC, fetches the models your endpoint exposes, previews the exact diff for each card, and writes only the keys it owns — with a backup and an undo entry for every import.
 
 It works with the built-in `evanone.com` defaults **and** with any OpenAI-compatible / Anthropic-compatible relay or official provider you configure yourself.
 
 ## Features
 
+- **Full lifecycle per card** — silent install / update / uninstall across npm, NSIS, Inno, MSIX, VSIX and SHA256-verified portable binaries; one-click **Launch** and **Restart** for installed tools. Uninstall removes the program only, never your config directory or credentials.
+- **Accurate version & update detection** — reads real installed versions from Windows registry, MSIX packages, global npm packages, editor extensions and versioned install folders (multiple copies resolve to the highest valid version), compares them with official latest releases in parallel (10-minute cache), and shows an **"Update available x.y.z"** badge.
 - **44 isolated edition cards** — CLI, native CLI, desktop app, VS Code extension, Visual Studio extension, international and China editions each have their own card, installation state, write rules and action buttons.
 - **Three credential sources** — sign in to a New API / One API compatible site (access token kept in memory only), paste a key with custom OpenAI/Anthropic base URLs, or pick one of 20 provider templates.
 - **Preview, backup, rollback** — field-level diff with masked keys before writing; atomic file replacement, SQLite snapshot backups and a transaction log with one-click undo.
-- **Lifecycle management per card** — silent install / update / uninstall (npm, NSIS, Inno, MSIX, VSIX, portable binaries, SHA256-verified downloads), plus Launch and Restart for installed tools.
-- **Version & update badges** — parallel detection of installed versions and official latest versions (10-minute cache), with a manual refresh button.
 - **Per-card custom write rules** — change target paths, switch between full-file and merge mode, use placeholders (`{{key}}`, `{{base_openai}}`, `{{models_json}}`, …), and validate syntax with a live preview.
+- **Visible, actionable errors** — runtime failures open a top-most detail dialog with cause, hints, related logs and a copy button instead of failing silently.
 
 ## Screenshots
 
