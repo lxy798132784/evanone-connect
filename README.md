@@ -26,6 +26,8 @@
 - [Quick Start](#quick-start)
 - [Supported Tools](#supported-tools)
 - [How It Works](#how-it-works)
+- [EvanOne](#evanone)
+- [Star History](#star-history)
 - [Security & Privacy](#security--privacy)
 - [Documentation](#documentation)
 - [Development](#development)
@@ -94,13 +96,9 @@ Two cards (**CodeBuddy Visual Studio extension** and **Grok Bot Desktop**) are *
 
 ## How It Works
 
-**Tauri 2** desktop shell, **Rust** backend for detection, networking, installers and config writers, and **vanilla HTML/CSS/JS** frontend (no frontend framework or bundler).
+![Evanone Connect lifecycle overview: connect, detect 44 edition cards, install, update, launch, configure, rollback and safe uninstall](docs/assets/lifecycle.svg)
 
-```
-Connect & Key ──▶ Fetch Models ──▶ Select Cards ──▶ Preview Diff ──▶ Backup ──▶ Atomic Write ──▶ Transaction Log
-                                                                                                     │
-                                                                                                     └─▶ Rollback
-```
+**Tauri 2** desktop shell, **Rust** backend for detection, networking, installers and config writers, and **vanilla HTML/CSS/JS** frontend (no frontend framework or bundler).
 
 | Module | Responsibility |
 |---|---|
@@ -112,6 +110,28 @@ Connect & Key ──▶ Fetch Models ──▶ Select Cards ──▶ Preview Di
 | `ui/` | Five-step workspace UI, dark/light themes, unified error modal |
 
 App settings, backups and transaction history live under `%APPDATA%\com.evanone.connect\` (with automatic fallback to `%LOCALAPPDATA%\com.evanone.connect`, `~/.evanone-connect` or the temp directory).
+
+## EvanOne
+
+[EvanOne](https://evanone.com) (`evanone.com`) is a unified AI API gateway and admin dashboard, and the built-in default endpoint of Evanone Connect. Sign in from **Connect & Key** to fetch available models and import your key into every selected tool in one pass.
+
+Prefer another provider? There is no lock-in: paste any OpenAI-compatible / Anthropic-compatible base URL and key, or pick one of the 20 built-in provider templates.
+
+[![Evanone Connect × EvanOne banner](assets/banners/evanone-connect/gradient-1500x500.png)](https://evanone.com)
+
+Shareable assets: [social header 1500×500](assets/banners/evanone-connect/gradient-1500x500.png) · [GitHub social preview 1280×640](assets/banners/evanone-connect/social-1280x640.png) · [中文宣传海报 1080×1080](assets/banners/evanone-connect/poster-1080x1080.png)
+
+## Star History
+
+![Star History chart awaiting GitHub release](docs/assets/star-history.svg)
+
+Star history is sourced from GitHub. This repository currently lives on a self-hosted Gitea instance with 0 stars, so no synthetic curve is shown. Once published to GitHub, replace the image above with the live chart:
+
+<!--
+[![Star History Chart](https://api.star-history.com/svg?repos=lxy798132784/evanone-connect&type=Date)](https://star-history.com/#lxy798132784/evanone-connect&Date)
+-->
+
+Or open the [Star History Chart](https://star-history.com/#lxy798132784/evanone-connect&Date) directly.
 
 ## Security & Privacy
 

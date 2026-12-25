@@ -26,6 +26,8 @@
 - [快速开始](#快速开始)
 - [支持的工具](#支持的工具)
 - [工作原理](#工作原理)
+- [关于 EvanOne](#关于-evanone)
+- [Star History](#star-history)
 - [安全与隐私](#安全与隐私)
 - [文档](#文档)
 - [本地开发与构建](#本地开发与构建)
@@ -92,13 +94,9 @@ Evanone Connect 不只是配置编辑器，而是管理每个版本的**完整�
 
 ## 工作原理
 
-**Tauri 2** 桌面外壳 + **Rust** 后端（探测、网络、安装器、配置写入）+ **原生 HTML/CSS/JS** 前端，无前端框架与打包器。
+![Evanone Connect 全生命周期总览：连接、识别 44 张版本卡片、安装更新、启动重启、配置、回滚与安全卸载](docs/assets/lifecycle.svg)
 
-```
-连接与 Key ──▶ 获取模型 ──▶ 勾选卡片 ──▶ 预览差异 ──▶ 备份 ──▶ 原子写入 ──▶ 事务记录
-                                                                              │
-                                                                              └─▶ 一键回滚
-```
+**Tauri 2** 桌面外壳 + **Rust** 后端（探测、网络、安装器、配置写入）+ **原生 HTML/CSS/JS** 前端，无前端框架与打包器。
 
 | 模块 | 职责 |
 |---|---|
@@ -110,6 +108,28 @@ Evanone Connect 不只是配置编辑器，而是管理每个版本的**完整�
 | `ui/` | 五步工作区界面、深浅主题、统一错误弹窗 |
 
 设置、备份与事务记录位于 `%APPDATA%\com.evanone.connect\`（不可写时依次回退到 `%LOCALAPPDATA%\com.evanone.connect`、`~/.evanone-connect`、临时目录）。
+
+## 关于 EvanOne
+
+[EvanOne](https://evanone.com)（`evanone.com`）是统一 AI API 网关与管理后台，也是 Evanone Connect 默认内置的接口地址。在「连接与 Key」登录 EvanOne 站点，即可拉取可用模型列表，并把 Key 一次性导入所有勾选的工具。
+
+不绑定单一服务：也可以填入任意 OpenAI / Anthropic 兼容接口地址与 Key，或选用内置 20 套服务商模板。
+
+[![Evanone Connect × EvanOne 推广横幅](assets/banners/evanone-connect/gradient-1500x500.png)](https://evanone.com)
+
+推广素材：[横幅 1500×500](assets/banners/evanone-connect/gradient-1500x500.png) · [GitHub Social Preview 1280×640](assets/banners/evanone-connect/social-1280x640.png) · [中文宣传海报 1080×1080](assets/banners/evanone-connect/poster-1080x1080.png)
+
+## Star History
+
+![Star History 图表等待 GitHub 开源后启用](docs/assets/star-history.svg)
+
+Star 历史数据来自 GitHub。当前仓库托管在自建 Gitea，Star 数为 0，因此不展示虚构曲线。推送到 GitHub 后，将上图替换为下面的实时图表即可开始记录：
+
+<!--
+[![Star History Chart](https://api.star-history.com/svg?repos=lxy798132784/evanone-connect&type=Date)](https://star-history.com/#lxy798132784/evanone-connect&Date)
+-->
+
+也可直接打开 [Star History Chart](https://star-history.com/#lxy798132784/evanone-connect&Date)。
 
 ## 安全与隐私
 

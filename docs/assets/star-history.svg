@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-label="Star History: chart begins once the repository is published on GitHub">
+  <defs>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1FA2FF"/><stop offset=".45" stop-color="#5F64E8"/><stop offset=".78" stop-color="#E040FB"/><stop offset="1" stop-color="#35AFC0"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#161F2B"/><stop offset="1" stop-color="#111821"/>
+    </linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M36 0H0V36" fill="none" stroke="#5F64E8" stroke-opacity=".06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="240" rx="16" fill="#0B0F14"/>
+  <rect width="1200" height="240" rx="16" fill="url(#panel)"/>
+  <rect width="1200" height="240" rx="16" fill="url(#grid)"/>
+  <rect width="1200" height="3" rx="1.5" fill="url(#bar)"/>
+
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <text x="44" y="52" fill="#7FE3EA" font-size="12" font-weight="700" letter-spacing="1.8">STAR HISTORY</text>
+    <text x="44" y="102" fill="#F2F6FC" font-size="32" font-weight="700">The curve starts on GitHub.</text>
+    <text x="44" y="138" fill="#9AA7B8" font-size="14">This repo is currently self-hosted on Gitea with 0 stars. After mirroring to GitHub,</text>
+    <text x="44" y="160" fill="#9AA7B8" font-size="14">replace this card with the live star-history.com SVG to start tracking real star growth.</text>
+
+    <rect x="44" y="184" width="278" height="34" rx="8" fill="#1C2736" stroke="#2C3C52"/>
+    <text x="62" y="206" fill="#D7E2F0" font-size="12" font-weight="600">star-history.com/#lxy798132784/evanone-connect</text>
+  </g>
+
+  <!-- 占位坐标区：虚线表示尚未产生真实数据 -->
+  <g transform="translate(820, 48)">
+    <rect width="336" height="144" rx="10" fill="#0E1620" stroke="#2B3C52" stroke-dasharray="6 5"/>
+    <line x1="22" y1="118" x2="314" y2="118" stroke="#2C3C52"/>
+    <line x1="22" y1="22" x2="22" y2="118" stroke="#2C3C52"/>
+    <path d="M22 118 L314 118" stroke="#7FE3EA" stroke-opacity=".55" stroke-width="2" stroke-dasharray="5 6" fill="none"/>
+    <circle cx="314" cy="118" r="5" fill="#7FE3EA" fill-opacity=".65"/>
+    <text x="168" y="72" text-anchor="middle" fill="#8C9BB0" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">Awaiting GitHub stars</text>
+    <text x="168" y="94" text-anchor="middle" fill="#6B7888" font-family="Segoe UI, system-ui, sans-serif" font-size="11">No synthetic data shown</text>
+  </g>
+</svg>

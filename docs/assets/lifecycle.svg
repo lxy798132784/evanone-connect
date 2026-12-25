@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-label="Evanone Connect lifecycle overview: connect credentials, detect 44 edition cards, install, update, launch, configure, rollback and safe uninstall">
+  <defs>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1FA2FF"/><stop offset=".45" stop-color="#5F64E8"/><stop offset=".78" stop-color="#E040FB"/><stop offset="1" stop-color="#35AFC0"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8EA2FF"/><stop offset="1" stop-color="#4ED6E8"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#161F2B"/><stop offset="1" stop-color="#111821"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".78" cy=".18" r=".55">
+      <stop offset="0" stop-color="#5F64E8" stop-opacity=".28"/><stop offset="1" stop-color="#5F64E8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#5F64E8" stroke-opacity=".07" stroke-width="1"/>
+    </pattern>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#7FE3EA"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="560" rx="18" fill="#0B0F14"/>
+  <rect width="1200" height="560" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="560" rx="18" fill="url(#glow)"/>
+  <rect width="1200" height="4" rx="2" fill="url(#bar)"/>
+
+  <text x="48" y="58" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="27" font-weight="700">Evanone Connect · Full Lifecycle Overview</text>
+  <text x="48" y="84" fill="#9AA7B8" font-family="Segoe UI, system-ui, sans-serif" font-size="14">One isolated card per installed edition — from install and version checks to reversible API configuration</text>
+
+  <!-- Column 1 -->
+  <rect x="48" y="116" width="266" height="344" rx="14" fill="url(#panel)" stroke="#263447"/>
+  <text x="70" y="148" fill="#7FE3EA" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">01 · CONNECT</text>
+  <text x="70" y="180" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="19" font-weight="700">Credentials &amp; Models</text>
+
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <rect x="70" y="204" width="222" height="44" rx="9" fill="#1C2736" stroke="#2C3C52"/>
+    <circle cx="90" cy="226" r="7" fill="#5F64E8"/>
+    <text x="108" y="224" fill="#E4EDF7" font-size="13" font-weight="600">New API / One API login</text>
+    <text x="108" y="239" fill="#8C9BB0" font-size="11">Access token kept in memory</text>
+
+    <rect x="70" y="258" width="222" height="44" rx="9" fill="#1C2736" stroke="#2C3C52"/>
+    <circle cx="90" cy="280" r="7" fill="#35AFC0"/>
+    <text x="108" y="278" fill="#E4EDF7" font-size="13" font-weight="600">Manual API key + Base URL</text>
+    <text x="108" y="293" fill="#8C9BB0" font-size="11">OpenAI / Anthropic compatible</text>
+
+    <rect x="70" y="312" width="222" height="44" rx="9" fill="#1C2736" stroke="#2C3C52"/>
+    <circle cx="90" cy="334" r="7" fill="#D97757"/>
+    <text x="108" y="332" fill="#E4EDF7" font-size="13" font-weight="600">20 provider templates</text>
+    <text x="108" y="347" fill="#8C9BB0" font-size="11">One-click preset selection</text>
+
+    <rect x="70" y="374" width="222" height="62" rx="9" fill="#16222F" stroke="#2E4A61"/>
+    <text x="86" y="399" fill="#7FE3EA" font-size="13" font-weight="700">Fetch Models → Toggle</text>
+    <text x="86" y="419" fill="#9AA7B8" font-size="11">Only enabled models are written</text>
+  </g>
+
+  <!-- Arrow 1 -->
+  <line x1="320" y1="288" x2="352" y2="288" stroke="#7FE3EA" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Column 2 -->
+  <rect x="360" y="116" width="418" height="344" rx="14" fill="url(#panel)" stroke="#263447"/>
+  <text x="382" y="148" fill="#7FE3EA" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">02 · DETECT</text>
+  <text x="382" y="180" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="19" font-weight="700">44 Isolated Edition Cards</text>
+  <text x="382" y="248" fill="url(#accent)" font-family="Segoe UI, system-ui, sans-serif" font-size="74" font-weight="700">44</text>
+  <text x="486" y="218" fill="#CBD7E6" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="600">cards · 12 vendor groups</text>
+  <text x="486" y="239" fill="#9AA7B8" font-family="Segoe UI, system-ui, sans-serif" font-size="12">CLI / Desktop / VS Code / VS</text>
+  <text x="486" y="256" fill="#9AA7B8" font-family="Segoe UI, system-ui, sans-serif" font-size="12">International &amp; China editions</text>
+
+  <g font-family="Segoe UI, system-ui, sans-serif">
+    <text x="382" y="292" fill="#8C9BB0" font-size="11" font-weight="600" letter-spacing="1">REAL INSTALLED VERSION SOURCES</text>
+    <rect x="382" y="304" width="88" height="26" rx="6" fill="#1C2736" stroke="#2C3C52"/><text x="399" y="321" fill="#D7E2F0" font-size="11">Registry</text>
+    <rect x="478" y="304" width="68" height="26" rx="6" fill="#1C2736" stroke="#2C3C52"/><text x="495" y="321" fill="#D7E2F0" font-size="11">MSIX</text>
+    <rect x="554" y="304" width="72" height="26" rx="6" fill="#1C2736" stroke="#2C3C52"/><text x="571" y="321" fill="#D7E2F0" font-size="11">npm</text>
+    <rect x="634" y="304" width="66" height="26" rx="6" fill="#1C2736" stroke="#2C3C52"/><text x="651" y="321" fill="#D7E2F0" font-size="11">VSIX</text>
+    <rect x="708" y="304" width="52" height="26" rx="6" fill="#1C2736" stroke="#2C3C52"/><text x="720" y="321" fill="#D7E2F0" font-size="11">Dirs</text>
+
+    <rect x="382" y="346" width="374" height="88" rx="10" fill="#16222F" stroke="#2E4A61"/>
+    <text x="400" y="371" fill="#8C9BB0" font-size="11" font-weight="600">VERSION INTELLIGENCE</text>
+    <text x="400" y="396" fill="#E4EDF7" font-size="13" font-weight="600">Multiple copies → highest valid version</text>
+    <text x="400" y="417" fill="#A9B7CA" font-size="12">Parallel official latest check · 10-min cache</text>
+    <rect x="628" y="356" width="112" height="24" rx="6" fill="#7FE3EA"/>
+    <text x="641" y="372" fill="#0B0F14" font-family="Segoe UI, system-ui, sans-serif" font-size="10" font-weight="700">Update badge</text>
+  </g>
+
+  <!-- Arrow 2 -->
+  <line x1="784" y1="288" x2="816" y2="288" stroke="#7FE3EA" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Column 3 -->
+  <rect x="824" y="116" width="328" height="344" rx="14" fill="url(#panel)" stroke="#263447"/>
+  <text x="846" y="148" fill="#7FE3EA" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6">03 · MANAGE</text>
+  <text x="846" y="180" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="19" font-weight="700">Per-Card Actions</text>
+
+  <g font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">
+    <rect x="846" y="200" width="284" height="40" rx="8" fill="#1C2736" stroke="#2C3C52"/>
+    <text x="862" y="225" fill="#E4EDF7">Install</text>
+    <text x="1034" y="225" fill="#8C9BB0" font-size="11" font-weight="400">SHA256 verified</text>
+
+    <rect x="846" y="248" width="284" height="40" rx="8" fill="#1C2736" stroke="#2C3C52"/>
+    <text x="862" y="273" fill="#E4EDF7">Update</text>
+    <text x="1034" y="273" fill="#8C9BB0" font-size="11" font-weight="400">silent upgrade</text>
+
+    <rect x="846" y="296" width="284" height="40" rx="8" fill="#1C2736" stroke="#2C3C52"/>
+    <text x="862" y="321" fill="#E4EDF7">Launch / Restart</text>
+    <text x="1034" y="321" fill="#8C9BB0" font-size="11" font-weight="400">one click</text>
+
+    <rect x="846" y="344" width="284" height="40" rx="8" fill="#1D2C3C" stroke="#3A5A78"/>
+    <text x="862" y="369" fill="#7FE3EA">Configure</text>
+    <text x="1034" y="369" fill="#8C9BB0" font-size="11" font-weight="400">custom rules</text>
+
+    <rect x="846" y="392" width="284" height="40" rx="8" fill="#1C2736" stroke="#2C3C52"/>
+    <text x="862" y="417" fill="#E4EDF7">Safe Uninstall</text>
+    <text x="1034" y="417" fill="#8C9BB0" font-size="11" font-weight="400">keeps config</text>
+  </g>
+
+  <!-- Bottom bar -->
+  <rect x="48" y="480" width="1104" height="56" rx="12" fill="#131D28" stroke="#27394D"/>
+  <text x="72" y="514" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">Preview Diff</text>
+  <text x="204" y="514" fill="#7FE3EA" font-family="Segoe UI, system-ui, sans-serif" font-size="16">→</text>
+  <text x="234" y="514" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">Backup</text>
+  <text x="332" y="514" fill="#7FE3EA" font-family="Segoe UI, system-ui, sans-serif" font-size="16">→</text>
+  <text x="362" y="514" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">Atomic Write</text>
+  <text x="494" y="514" fill="#7FE3EA" font-family="Segoe UI, system-ui, sans-serif" font-size="16">→</text>
+  <text x="524" y="514" fill="#F2F6FC" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">One-Click Rollback</text>
+  <line x1="730" y1="494" x2="730" y2="522" stroke="#33485F"/>
+  <text x="752" y="514" fill="#A9B7CA" font-family="Segoe UI, system-ui, sans-serif" font-size="13">Keys stay on your machine · Windows x64 · MIT</text>
+</svg>
