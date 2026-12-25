@@ -516,6 +516,8 @@ pub fn run() {
             toolmgr::pick_install_dir,
             toolmgr::uninstall_tool_app,
             toolmgr::open_target_location,
+            toolmgr::launch::launch_target_app,
+            toolmgr::launch::restart_target_app,
             presets::list_provider_presets
         ])
         .run(tauri::generate_context!())

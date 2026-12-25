@@ -1478,6 +1478,14 @@ td.a { color: var(--accent-2-text); }
 .t-status { display: inline-flex; vertical-align: middle; margin-top: 4px; margin-right: 6px; }
 .t-surfaces { display: inline-flex; vertical-align: middle; margin-top: 4px; margin-left: 0; }
 .t-actions { flex-wrap: nowrap; }
+.t-run-actions { margin-bottom: 5px; }
+.t-run-actions .t-act { flex: 1 1 50%; }
+.t-act.t-launch { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.t-act.t-launch:hover:not(:disabled) { background: var(--accent-tint); border-color: var(--accent); }
+.t-act.t-restart { color: var(--text); border-color: var(--line); }
+.t-act.t-restart:hover:not(:disabled) { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-tint); }
+.t-restart-box { border-color: var(--accent-soft); background: var(--accent-soft); }
+.t-restart-box .un-title { color: var(--accent-hover); }
 .t-act { flex: 1 1 auto; justify-content: center; min-width: 0; padding: 0 8px; }
 @media (max-width: 960px) {
   .t-grid { grid-template-columns: minmax(0, 1fr); }
@@ -2004,6 +2012,14 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     window.__openedPaths.push({ targetId: args.targetId, dir });
     return dir;
   }
+  if (cmd === "launch_target_app" || cmd === "restart_target_app") {
+    const c = MOCK_TARGETS.find(x => x.id === args.targetId) || { name: args.targetId };
+    const act = cmd === "restart_target_app" ? "restart" : "launch";
+    const key = act === "restart" ? "__restartedTargets" : "__launchedTargets";
+    window[key] = window[key] || [];
+    window[key].push({ targetId: args.targetId, action: act });
+    return { target_id: args.targetId, name: c.name, action: act, message: (act === "restart" ? "已重启 " : "已启动 ") + c.name, detail: "mock", closed_count: act === "restart" ? 2 : 0 };
+  }
   if (cmd === "get_target_draft") {
     if (args.id === "ccswitch") return { id: args.id, name: "CC Switch", is_ccswitch: true, db_path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", files: [], warnings: [], note: "CC Switch 写入 SQLite 数据库（providers 表），可自定义数据库路径。" };
     const isToml = args.id.includes("codex") || args.id.includes("kimi");
@@ -2204,6 +2220,7 @@ let editorState = null;
 let installModalState = null;
 let installPollTimer = null;
 let toolTasks = [];
+const launchBusy = new Set();
 const notifiedToolTasks = new Set();
 const knownToolTaskStatus = new Map();
 
@@ -2719,6 +2736,7 @@ function renderTargets() {
         `<div class="t-row"><span class="t-name"></span>${hasOv ? '<span class="ov-pill" title="已启用自定义写入规则">自定义</span>' : ""}</div>` +
         `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${isKeylessTarget(t) ? (t.installed ? "已安装 · 登录账号使用" : "未安装 · 仅官方账号") : (t.installed ? "已安装" : "未安装 · 可预配置")}</div>` +
         `<div class="t-surfaces">${surfs}</div>` +
+        runCardActionsHtml(t) +
         `<div class="t-actions">${toolCardActionsHtml(t)}</div>` +
         cardRunningProgressHtml(t) +
         "</div>" +
@@ -2755,6 +2773,10 @@ function renderTargets() {
       $(".t-update", el).addEventListener("click", (e) => { e.stopPropagation(); openInstallModal(t.id, "update"); });
       $(".t-uninstall", el).addEventListener("click", (e) => { e.stopPropagation(); openUninstallModal(t.id); });
       $(".t-open-path", el).addEventListener("click", (e) => { e.stopPropagation(); openLocalPath(t.id); });
+      const launchBtn = $(".t-launch", el);
+      if (launchBtn) launchBtn.addEventListener("click", (e) => { e.stopPropagation(); runCardLaunch(t, false); });
+      const restartBtn = $(".t-restart", el);
+      if (restartBtn) restartBtn.addEventListener("click", (e) => { e.stopPropagation(); openRestartConfirm(t); });
       const viewTaskBtn = $(".t-view-task", el);
       if (viewTaskBtn) viewTaskBtn.addEventListener("click", (e) => { e.stopPropagation(); openRunningTaskModal(t.id); });
       const failStrip = $(".t-fail-strip", el);
@@ -4270,6 +4292,115 @@ function updateInlineCardProgress(snap) {
     const st = $(".t-cp-stage", card);
     if (st) st.textContent = snap.stage || "";
   }
+}
+
+function launchHostLabel(t) {
+  if (t.id === "codebuddy_vs") return "Visual Studio 2022";
+  if (t.kind === "plugin") return "Visual Studio Code";
+  return t.name;
+}
+
+function runCardActionsHtml(t) {
+  if (!t.installed) return "";
+  const running = runningTaskForCard(t);
+  const lBusy = launchBusy.has(t.id);
+  const dis = !!(running || lBusy || busy);
+  const runTip = running ? `正在${toolModeVerb(running.mode)}，任务完成后可用` : "操作进行中，请稍候";
+  const host = launchHostLabel(t);
+  const lTip = dis && !lBusy
+    ? runTip
+    : t.kind === "cli"
+      ? `在新终端窗口中启动 ${t.name}`
+      : t.kind === "plugin"
+        ? `打开宿主编辑器（${host}）`
+        : `启动 ${t.name}`;
+  const rTip = dis && !lBusy
+    ? runTip
+    : t.kind === "cli"
+      ? `打开一个全新的 ${t.name} 会话（不会强制关闭已有终端窗口）`
+      : t.kind === "plugin"
+        ? `关闭并重新打开 ${host}，完整重载插件（需确认）`
+        : `关闭正在运行的进程并重新启动 ${t.name}（让新配置生效）`;
+  return `<div class="t-actions t-run-actions">` +
+    actBtnHtml("t-launch", lBusy ? "处理中…" : "启动", true, dis, lTip) +
+    actBtnHtml("t-restart", lBusy ? "处理中…" : "重启", true, dis, rTip) +
+    "</div>";
+}
+
+async function runCardLaunch(t, restart) {
+  if (launchBusy.has(t.id) || busy) return;
+  launchBusy.add(t.id);
+  renderTargets();
+  try {
+    const res = await invoke(restart ? "restart_target_app" : "launch_target_app", { targetId: t.id });
+    toast((res && res.message) || `${restart ? "已重启" : "已启动"} ${t.name}`);
+  } catch (e) {
+    const kindLabel = restart ? "重启失败" : "启动失败";
+    const hint = t.kind === "plugin"
+      ? "若宿主编辑器未能退出，请手动保存并关闭所有编辑器窗口后重试。"
+      : t.kind === "desktop"
+        ? "可先在任务管理器确认相关进程是否已退出；若刚安装完成，也可稍后重试启动。"
+        : "请确认该命令行版本已安装且可执行文件未被删除或移动。";
+    showErrorModal({
+      title: kindLabel,
+      context: t.name,
+      message: e,
+      hint,
+    });
+  } finally {
+    launchBusy.delete(t.id);
+    renderTargets();
+  }
+}
+
+function openRestartConfirm(t) {
+  if (!t.installed || launchBusy.has(t.id) || busy) return;
+  if (runningTaskForCard(t)) {
+    toast("当前有安装/更新/卸载任务正在运行，完成后才能重启");
+    return;
+  }
+  let title = `重启应用 · ${t.name}`;
+  let sub = "先正常退出并重新启动程序，让新写入的配置与模型目录生效";
+  let items = [
+    "将先请求正常关闭正在运行的窗口（约 6 秒未退出再强制结束相关进程），随后重新启动。",
+    "<strong>未保存的会话或输入内容可能丢失</strong>，重启前请确认重要内容已保存。",
+  ];
+  let okLabel = "确认重启";
+  if (t.kind === "cli") {
+    title = `重启会话 · ${t.name}`;
+    sub = "以全新进程开启一个新会话，加载最新写入的配置";
+    items = [
+      "将在<strong>新的终端窗口</strong>中启动一个全新的命令行会话（自动带上最新配置）。",
+      "<strong>不会强制关闭你现有的终端窗口或标签页</strong>，避免误关其他正在运行的工作。",
+      "原窗口中的旧会话仍使用旧配置，确认不再需要时可手动关闭。",
+    ];
+    okLabel = "新开会话";
+  } else if (t.id === "codebuddy_vs") {
+    title = "重启 Visual Studio 2022";
+    sub = `关闭并重新打开宿主编辑器，使「${t.name}」完整重载`;
+    items = [
+      "将关闭<strong>所有 Visual Studio（devenv.exe）窗口</strong>，再重新打开 Visual Studio 2022。",
+      "<strong>请务必先保存解决方案与代码</strong>，未保存的更改可能丢失。",
+    ];
+  } else if (t.kind === "plugin") {
+    title = "重启 Visual Studio Code";
+    sub = `关闭并重新打开宿主编辑器，使「${t.name}」完整重载`;
+    items = [
+      "将关闭<strong>所有 Visual Studio Code 窗口</strong>（包括其他项目的窗口），再重新启动 VS Code。",
+      "<strong>请务必先保存代码与未提交更改</strong>。",
+    ];
+  }
+  openModal({
+    title,
+    sub,
+    body:
+      '<div class="un-box t-restart-box"><div class="un-title">确认重启？</div>' +
+      '<ul class="un-list">' + items.map((li) => `<li>${li}</li>`).join("") + "</ul></div>",
+    buttons: [
+      { label: "取消", cls: "btn", onClick: closeModal },
+      { label: okLabel, cls: "primary", onClick: () => { closeModal(); runCardLaunch(t, true); } },
+    ],
+  });
 }
 
 async function openLocalPath(targetId) {

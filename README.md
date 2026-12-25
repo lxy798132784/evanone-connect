@@ -74,6 +74,17 @@
 - **防打扰例外（仅 toast / 内联提示，不频繁弹模态框）**：输入 Key 过程中 1.5s 防抖触发的**自动拉取模型**失败（仅 toast，手动点按钮必弹窗）；后台自动保存设置失败（在连续失败期间只弹一次提示不会持久化，成功保存后重置标记，不会每次敲字都弹）；第三方模板预设列表加载失败（仅 toast）；单次任务状态轮询网络抖动（下一轮自动恢复）。
 - **出错时的数据安全承诺**：卸载失败不会删除个人配置；导入写入异常会中止后续覆盖并保留自动备份与事务记录，可通过错误弹窗或「导入记录」一键回滚；`codebuddy_vs` 等纯账号版本仍保持零写入。
 
+### 2.8 一键启动与重启（v0.8.3）
+
+已安装的卡片上方新增「**启动** / **重启**」操作行，写入配置后可直接让目标程序加载新 Key、接口地址与模型目录，无需去桌面或开始菜单手动找入口：
+
+- **桌面版应用**：自动从注册表卸载项（清理 `DisplayIcon` 的 `,0` 后缀、排除 `uninstall`/`unins`/`setup`/`update`/`卸载` 等辅助程序，并按应用关键字择优）、本工具安装记录与默认目录定位主 `.exe`；Claude 桌面版与 Codex 桌面版等 MSIX 应用解析 `AppxManifest.xml` 的 `Application Id` 与 PackageFamilyName 得到完整 AUMID，经 `explorer.exe shell:AppsFolder\<AUMID>` 启动。
+  - **重启**会先弹出确认框，随后对相关进程先调用 `CloseMainWindow()` 正常关闭窗口（最多等待 6 秒），超时未退出的再强制结束；排除本工具自身 PID，关闭完成后自动重新拉起。原未运行时则直接启动并提示。
+- **CLI 命令行工具**：在**新的终端窗口**中执行对应命令（将命中的 bin 目录临时置于子进程 PATH 首位，兼容自定义安装目录与 CodeBuddy 原生版）。
+  - **CLI 重启**同样会弹确认框，语义为「新开一个干净会话」：直接打开新的交互终端窗口，**不强制结束你已有的终端窗口或标签页**（避免误关同一终端里的其他工作），旧会话确认后手动关闭即可。
+- **VS Code 插件（6 张）与 CodeBuddy VS 插件**：「启动」打开宿主编辑器（定位 `Code.exe` 或 `code` 命令、按兼容版本选择 VS 2022 的 `devenv.exe`）；「重启」关闭并重新打开宿主编辑器以完整重载扩展。因会关闭所有编辑器窗口，确认框明确提醒先保存代码。
+- **与安装/卸载任务及错误弹窗联动**：安装/更新/卸载任务运行期间「启动 / 重启」按钮禁用；启动或重启失败会走 v0.8.1 统一置顶错误弹窗（含密钥脱敏、原因与排查建议），不会只弹一闪而过的提示。
+
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
 本机共 **38 张独立版本卡片**（覆盖 21 个产品/项目的 38 个独立版本形态）：
@@ -149,7 +160,7 @@ evanone-connect/
 │  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
-│  │  ├─ toolmgr/           一键安装/更新/卸载模块（mod.rs 任务调度与命令、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
+│  │  ├─ toolmgr/           一键安装/更新/卸载/启动模块（mod.rs 任务调度与命令、launch.rs 启动与重启、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
 │  │  ├─ adapters/         mod.rs（38 卡片注册表/分组/探测） + 20 个客户端适配器
 │  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
@@ -172,7 +183,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.2_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.2_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.3_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.3_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

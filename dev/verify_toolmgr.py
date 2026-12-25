@@ -390,6 +390,97 @@ def main():
             })()""")
             ok(op["opened"] and op["opened"]["targetId"] == "codex" and op["before"] == op["after"], f"open local path failed: {op}")
 
+            # 启动 / 重启按钮矩阵、确认弹窗、CLI 新会话、错误弹窗
+            lr = evj(p, """(async function(){
+                const st = (id) => {
+                    const c = document.querySelector(`#targets .target[data-id="${id}"]`);
+                    const q = s => { const b = c.querySelector(s); return b ? {h: b.hidden, d: b.disabled} : null; };
+                    return { l: q('.t-launch'), r: q('.t-restart') };
+                };
+                const un0 = st('codex_desktop');
+                window.__mockSetCardInstalled('codex_desktop', true);
+                renderTargets();
+                const inst0 = st('codex_desktop');
+                const cEl = document.querySelector('#targets .target[data-id="codex_desktop"]');
+                const ra = cEl.querySelector('.t-run-actions'), ta = cEl.querySelector('.t-actions');
+                const layoutOk = ra.scrollWidth <= ra.clientWidth + 1 && ta.scrollWidth <= ta.clientWidth + 1;
+                // 运行任务中禁用
+                window.__mockPushRunning('codex', 'desktop', 'update');
+                toolTasks = window.__mockTasks.slice(); renderTargets();
+                const run0 = st('codex_desktop');
+                window.__mockTasks.length = 0; toolTasks = [];
+                renderTargets();
+
+                // 点击启动：直接调用、不弹确认、不改勾选
+                selected.delete('codex_desktop');
+                cEl.querySelector('.t-launch').click();
+                await new Promise(r => setTimeout(r, 200));
+                const launched = (window.__launchedTargets || []).slice();
+                const overlayAfterLaunch = !document.getElementById('overlay').hidden;
+
+                // 点击重启：弹确认框，取消不执行
+                document.querySelector('#targets .target[data-id="codex_desktop"] .t-restart').click();
+                await new Promise(r => setTimeout(r, 80));
+                const modalTitle = document.getElementById('modalTitle').textContent;
+                const modalOpen = !document.getElementById('overlay').hidden;
+                document.querySelector('#modalFoot button.btn').click();
+                await new Promise(r => setTimeout(r, 100));
+                const afterCancel = (window.__restartedTargets || []).length;
+
+                // 确认重启
+                document.querySelector('#targets .target[data-id="codex_desktop"] .t-restart').click();
+                await new Promise(r => setTimeout(r, 80));
+                document.querySelector('#modalFoot .primary').click();
+                await new Promise(r => setTimeout(r, 200));
+                const restarted = (window.__restartedTargets || []).slice();
+
+                // VS 插件与 CLI 重启文案差异
+                window.__mockSetCardInstalled('codebuddy_vs', true);
+                window.__mockSetCardInstalled('claude_code', true);
+                renderTargets();
+                openRestartConfirm(targets.find(x => x.id === 'codebuddy_vs'));
+                const vsBody = document.getElementById('modalBody').textContent;
+                closeModal();
+                openRestartConfirm(targets.find(x => x.id === 'claude_code'));
+                const cliBody = document.getElementById('modalBody').textContent;
+                closeModal();
+
+                // 启动失败走统一错误弹窗
+                window.__mockFailCmds = { launch_target_app: { message: '启动程序失败 C:/no-such/app.exe：sk-abcdef1234567890abcdef1234567890', once: true } };
+                document.querySelector('#targets .target[data-id="codex_desktop"] .t-launch').click();
+                for (let i = 0; i < 40 && document.getElementById('errorOverlay').hidden; i++) await new Promise(r => setTimeout(r, 50));
+                const errOpen = !document.getElementById('errorOverlay').hidden;
+                const errTitle = document.getElementById('errModalTitle').textContent;
+                const errText = document.getElementById('errModalBody').textContent;
+                closeErrorModal();
+                renderTargets();
+                return { un0, inst0, run0, layoutOk, launched, overlayAfterLaunch, modalTitle, modalOpen, afterCancel, restarted, vsBody, cliBody, errOpen, errTitle, errText };
+            })()""")
+            print("launch/restart:", lr)
+            ok(lr["un0"]["l"] is None and lr["un0"]["r"] is None, f"uninstalled card should not render launch/restart: {lr}")
+            ok(lr["inst0"]["l"] and not lr["inst0"]["l"]["h"] and not lr["inst0"]["l"]["d"] and lr["inst0"]["r"] and not lr["inst0"]["r"]["d"], f"installed launch/restart enabled: {lr}")
+            ok(lr["run0"]["l"] and lr["run0"]["l"]["d"] and lr["run0"]["r"] and lr["run0"]["r"]["d"], f"running task disables launch/restart: {lr}")
+            ok(lr["layoutOk"], "launch/restart rows overflow card width")
+            ok(len(lr["launched"]) == 1 and lr["launched"][0]["targetId"] == "codex_desktop" and not lr["overlayAfterLaunch"], f"direct launch failed: {lr}")
+            ok(lr["modalOpen"] and "重启应用" in lr["modalTitle"] and lr["afterCancel"] == 0 and len(lr["restarted"]) == 1 and lr["restarted"][0]["targetId"] == "codex_desktop", f"restart confirm/cancel flow failed: {lr}")
+            ok("devenv.exe" in lr["vsBody"] and "所有 Visual Studio" in lr["vsBody"], f"VS restart warning missing: {lr['vsBody']}")
+            ok("新的终端窗口" in lr["cliBody"] and "不会强制关闭" in lr["cliBody"], f"CLI restart warning missing: {lr['cliBody']}")
+            ok(lr["errOpen"] and lr["errTitle"] == "启动失败" and "sk-abcdef1234567890abcdef1234567890" not in lr["errText"] and "sk-ab" in lr["errText"], f"launch error modal failed: {lr}")
+
+            # 截图：启动/重启按钮行与重启确认框
+            evj(p, """(function(){
+                targetGroupFilter = 'all'; targetFilter = 'all';
+                document.getElementById('targetSearch').value = 'Codex';
+                applyTargetFilter();
+                document.querySelector('#targets .target[data-id="codex_desktop"] .t-restart').scrollIntoView({block:'center'});
+            })()""")
+            time.sleep(0.2)
+            shot(p, "shot-launch-restart-dark.png")
+            evj(p, "openRestartConfirm(targets.find(x => x.id === 'codex_desktop'))")
+            time.sleep(0.15)
+            shot(p, "shot-restart-confirm-dark.png")
+            evj(p, "closeModal(); window.__mockSetCardInstalled('codex_desktop', false); window.__mockSetCardInstalled('codebuddy_vs', false); document.getElementById('targetSearch').value = ''; applyTargetFilter(); renderTargets();")
+
             # ============ 2) 单版本安装/更新弹窗（CLI 与 MSIX Desktop 分开） ============
             inst_msix = evj(p, """(async function(){
                 await openInstallModal('codex_desktop', 'install');

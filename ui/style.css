@@ -1470,6 +1470,14 @@ td.a { color: var(--accent-2-text); }
 .t-status { display: inline-flex; vertical-align: middle; margin-top: 4px; margin-right: 6px; }
 .t-surfaces { display: inline-flex; vertical-align: middle; margin-top: 4px; margin-left: 0; }
 .t-actions { flex-wrap: nowrap; }
+.t-run-actions { margin-bottom: 5px; }
+.t-run-actions .t-act { flex: 1 1 50%; }
+.t-act.t-launch { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.t-act.t-launch:hover:not(:disabled) { background: var(--accent-tint); border-color: var(--accent); }
+.t-act.t-restart { color: var(--text); border-color: var(--line); }
+.t-act.t-restart:hover:not(:disabled) { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-tint); }
+.t-restart-box { border-color: var(--accent-soft); background: var(--accent-soft); }
+.t-restart-box .un-title { color: var(--accent-hover); }
 .t-act { flex: 1 1 auto; justify-content: center; min-width: 0; padding: 0 8px; }
 @media (max-width: 960px) {
   .t-grid { grid-template-columns: minmax(0, 1fr); }

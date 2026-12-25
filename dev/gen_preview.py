@@ -408,6 +408,14 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     window.__openedPaths.push({ targetId: args.targetId, dir });
     return dir;
   }
+  if (cmd === "launch_target_app" || cmd === "restart_target_app") {
+    const c = MOCK_TARGETS.find(x => x.id === args.targetId) || { name: args.targetId };
+    const act = cmd === "restart_target_app" ? "restart" : "launch";
+    const key = act === "restart" ? "__restartedTargets" : "__launchedTargets";
+    window[key] = window[key] || [];
+    window[key].push({ targetId: args.targetId, action: act });
+    return { target_id: args.targetId, name: c.name, action: act, message: (act === "restart" ? "已重启 " : "已启动 ") + c.name, detail: "mock", closed_count: act === "restart" ? 2 : 0 };
+  }
   if (cmd === "get_target_draft") {
     if (args.id === "ccswitch") return { id: args.id, name: "CC Switch", is_ccswitch: true, db_path: "C:\\Users\\19635\\.cc-switch\\cc-switch.db", files: [], warnings: [], note: "CC Switch 写入 SQLite 数据库（providers 表），可自定义数据库路径。" };
     const isToml = args.id.includes("codex") || args.id.includes("kimi");
