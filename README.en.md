@@ -75,7 +75,7 @@ It works with the built-in `evanone.com` defaults **and** with any OpenAI-compat
 
 **Requirements:** Windows 10/11 x64. The installer embeds the WebView2 bootstrapper, so no extra runtime is required. Rust 1.88+ and Node.js/npm are only needed to build from source.
 
-1. **Install** — download [Evanone-Connect_0.8.6_x64-setup.exe](dist/Evanone-Connect_0.8.6_x64-setup.exe) and run it. It installs per-user to `%LOCALAPPDATA%\Evanone Connect\`. *The binary is not code-signed yet, so Windows SmartScreen may show a warning on first run.*
+1. **Install** — download [Evanone.Connect_0.8.6_x64-setup.exe](https://github.com/lxy798132784/evanone-connect/releases/download/v0.8.6/Evanone.Connect_0.8.6_x64-setup.exe) from [GitHub Releases](https://github.com/lxy798132784/evanone-connect/releases/latest) and run it. It installs per-user to `%LOCALAPPDATA%\Evanone Connect\`. *The binary is not code-signed yet, so Windows SmartScreen may show a warning on first run.*
 2. **Provide credentials** — on **Connect & Key**, either sign in to your New API / One API site, paste an API key, or choose a provider template. Optionally enable **Remember key** to persist the key locally; otherwise it stays in memory.
 3. **Fetch models** — click **Fetch Models** and toggle the models you want enabled. Disabled models are never written to target clients.
 4. **Select targets & import** — open **Target Apps**, select the installed editions you want, click **Preview & Import**, review the diff, then confirm. Each write is backed up automatically; **Import History** lets you roll back.
