@@ -53,7 +53,7 @@ const knownToolTaskStatus = new Map();
 const VIEW_META = {
   connect: { title: "连接与 Key", sub: "账号登录本站、手动粘贴 Key（可接其他中转站）或选择第三方官方模板", next: "models", nextLabel: "下一步：模型列表" },
   models: { title: "模型列表", sub: "点选要导入的模型，未启用的模型不会写入目标客户端", next: "targets", nextLabel: "下一步：目标应用" },
-  targets: { title: "目标应用", sub: "按厂商与开源分组展示 36 个独立版本：安装、更新、卸载与打开本地路径各自独立", next: null, nextLabel: "" },
+  targets: { title: "目标应用", sub: "按厂商与开源分组展示 38 个独立版本：安装、更新、卸载与打开本地路径各自独立", next: null, nextLabel: "" },
   advanced: { title: "高级设置", sub: "自定义接口地址与默认模型映射，通常保持默认即可", next: "targets", nextLabel: "返回目标应用" },
   history: { title: "导入记录", sub: "每次导入自动生成备份事务，出现异常可一键回滚", next: "connect", nextLabel: "去配置 Key" },
 };

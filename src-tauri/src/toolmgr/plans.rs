@@ -31,6 +31,8 @@ pub enum MethodKind {
     CodebuddyNative,
     OpenCodeDesktop,
     QoderCnInno,
+    CodexPlusSetup,
+    DshDesktopSetup,
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +51,7 @@ pub struct EditionSpec {
 
 #[cfg(test)]
 pub const APP_IDS: &[&str] = &[
-    "claude_code", "claude_desktop", "codex", "opencode", "ccswitch", "gemini_cli", "workbuddy",
+    "claude_code", "claude_desktop", "codex", "codex_plus", "opencode", "ccswitch", "gemini_cli", "workbuddy",
     "codebuddy", "openclaw", "hermes", "pi", "kimi", "zcode", "qoder", "grok_build", "dsh", "agy",
     "omp", "mcode", "copilot_cli",
 ];
@@ -70,6 +72,7 @@ pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
             e("desktop", "Codex 桌面版（ChatGPT 应用）", "desktop", MethodKind::WingetMsix { pkg_id: "OpenAI.ChatGPT" }, "官方 MSIX 包", false, "", "", true, "安装包约 850 MB，下载耗时较长；MSIX 安装到系统目录，不支持自定义目录。"),
             e("vscode_ext", "Codex VS Code 插件", "plugin", MethodKind::VsCodeExt { ext_id: "openai.chatgpt" }, "VS Marketplace 官方扩展", false, "", "", false, "安装 OpenAI 官方 Codex VS Code 扩展（openai.chatgpt），配置与 Codex CLI 共用 ~/.codex/config.toml 与 auth.json。"),
         ],
+        "codex_plus" => vec![e("desktop", "Codex++ 桌面增强版", "desktop", MethodKind::CodexPlusSetup, "GitHub 官方 NSIS 安装包", true, "", "", false, "Codex++（BigPizzaV3/CodexPlusPlus）第三方桌面增强宿主，与 Codex 共用 ~/.codex/config.toml 与 auth.json（不会改写 Codex CLI 安装）。支持 GitHub 官方 Windows x64 安装包静默安装/更新并校验 SHA256。")],
         "opencode" => vec![
             e("cli", "OpenCode CLI", "cli", MethodKind::OpencodeZip, "官方二进制压缩包（免 Node）", true, "opencode", "", false, "默认安装官方稳定 1.x 最新版，解压 opencode.exe 到所选目录。"),
             e("desktop", "OpenCode 桌面版", "desktop", MethodKind::OpenCodeDesktop, "官方桌面版安装包", true, "", "", true, "OpenCode 官方桌面应用（与 CLI 共用 ~/.config/opencode/opencode.json 配置）。安装包约 166 MB，静默安装并支持自定义目录。"),
@@ -104,7 +107,10 @@ pub fn editions_for(app_id: &str) -> Vec<EditionSpec> {
             e("desktop_cn", "Qoder CN IDE 国内桌面版", "desktop", MethodKind::QoderCnInno, "官方 Inno 安装包（国内站）", true, "", "", true, "Qoder CN IDE 国内桌面版（官网国内直链约 215 MB，Inno 静默安装，与国际版桌面版互不影响）。写入 ~/.qoder-cn/settings.json；若桌面端模型下拉未出现，可在「设置 → 模型 → 添加模型」手动添加自定义接口。"),
         ],
         "grok_build" => vec![e("cli", "Grok Build CLI", "cli", np("@xai-official/grok", "grok", &["--ignore-scripts=false", "--include=optional", "--allow-scripts=@xai-official/grok"]), "官方 npm 包", true, "grok", "", false, "通过 npm 官方包安装，自动拉取 Windows 预编译二进制。")],
-        "dsh" => vec![e("cli", "DeepSeek DSH CLI", "cli", np("@deepseek-ai/dsh", "dsh", &["--engine-strict", "--ignore-scripts=false", "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"]), "官方 npm 包", true, "dsh", "", false, "通过 npm 安装并允许必要原生模块构建脚本运行。")],
+        "dsh" => vec![
+            e("cli", "DeepSeek DSH CLI", "cli", np("@deepseek-ai/dsh", "dsh", &["--engine-strict", "--ignore-scripts=false", "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"]), "官方 npm 包", true, "dsh", "", false, "通过 npm 安装并允许必要原生模块构建脚本运行（命令行版，写入 ~/.dsh）。"),
+            e("desktop", "DSH NEXT 桌面版", "desktop", MethodKind::DshDesktopSetup, "GitHub 官方 NSIS 安装包", true, "", "", true, "DeepSeek Harness 官方桌面应用 DSH NEXT（anywhere-labs/deepseek-harness-desktop，安装包约 360 MB），NSIS 静默安装并校验 SHA256。与 DSH CLI 共用 ~/.dsh/.credentials.yaml 与 cordis.patch.yml 配置；桌面版默认不往系统 PATH 注入 dsh 命令。"),
+        ],
         "agy" => vec![
             e("cli", "Antigravity CLI（命令行）", "cli", MethodKind::AgyCli, "官方原生二进制（SHA512 校验）", true, "agy", "", false, "从 Google 官方 manifest 下载 agy.exe 并校验 SHA512，写入所选目录。"),
             e("desktop", "Antigravity 桌面版", "desktop", MethodKind::AntigravityDesktop, "官方 NSIS 安装包", true, "", "", true, "Antigravity 桌面 IDE（安装包较大），NSIS 静默安装并支持自定义目录。"),
@@ -191,6 +197,8 @@ pub fn default_dir_for(home: &Path, app_id: &str, ed: &EditionSpec) -> PathBuf {
         (MethodKind::CodebuddyNative, _, _) => local.join("codebuddy/bin"),
         (MethodKind::OpenCodeDesktop, _, _) => la_prog.join("OpenCode"),
         (MethodKind::QoderCnInno, _, _) => la_prog.join("Qoder CN IDE"),
+        (MethodKind::CodexPlusSetup, _, _) => la_prog.join("Codex++"),
+        (MethodKind::DshDesktopSetup, _, _) => la_prog.join("DSH NEXT"),
         (MethodKind::WingetMsix { .. }, _, _) | (MethodKind::VsCodeExt { .. }, _, _) | (MethodKind::VsExt { .. }, _, _) => PathBuf::new(),
         _ => la_prog.join(ed.label.replace(' ', "")),
     }
@@ -513,7 +521,84 @@ pub fn fetch_latest_version(_home: &Path, app_id: &str, ed: &EditionSpec, mirror
         MethodKind::CodebuddyNative => Ok(Some(super::plugins::fetch_codebuddy_native_version()?)),
         MethodKind::OpenCodeDesktop => Ok(super::plugins::fetch_opencode_desktop_version()),
         MethodKind::QoderCnInno => Ok(None), // 官方固定最新直链，无公开版本号接口，更新时原地拉取最新安装包
+        MethodKind::CodexPlusSetup => Ok(Some(github_nsis_release("BigPizzaV3/CodexPlusPlus", &codex_plus_asset_name)?.0)),
+        MethodKind::DshDesktopSetup => Ok(Some(github_nsis_release("anywhere-labs/deepseek-harness-desktop", &dsh_next_asset_name)?.0)),
     }
+}
+
+fn codex_plus_asset_name(ver: &str) -> String {
+    format!("CodexPlusPlus-{ver}-windows-x64-setup.exe")
+}
+
+fn dsh_next_asset_name(ver: &str) -> String {
+    format!("DSH-NEXT-{ver}-x64-Setup.exe")
+}
+
+/// 解析 GitHub Release 中的 SHA256SUMS.txt（格式：<64位hex>  <文件名> 或 <hash> *<文件名>）。
+pub(crate) fn parse_sha256_for_file(sums: &str, filename: &str) -> Option<String> {
+    for line in sums.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let mut parts = t.split_whitespace();
+        let hash = parts.next().unwrap_or("");
+        let fname = parts.next().unwrap_or("").trim_start_matches('*');
+        if hash.len() == 64 && fname == filename && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// 查询 GitHub 官方仓库最新 Release 的 NSIS 安装包（避免 api.github.com 未认证限流：解析 releases/latest 网页重定向 URL）。
+/// 返回 (版本号(去 v 前缀), 下载直链, 可选 SHA256 校验值)；仓库改名时 final_url 会带新仓库名。
+fn github_nsis_release(repo: &str, asset_name_fn: &dyn Fn(&str) -> String) -> Result<(String, String, Option<HashExpect>), String> {
+    let page = format!("https://github.com/{repo}/releases/latest");
+    let agent = http_agent()?;
+    let resp = agent.get(&page).timeout(Duration::from_secs(25)).call().map_err(|e| format!("请求 GitHub Release 页面失败（{repo}）：{e}"))?;
+    let final_url = resp.get_url().to_string();
+    let pos = final_url.find("/releases/tag/").ok_or_else(|| format!("未能从 {repo} 的 GitHub 重定向地址解析版本号：{final_url}"))?;
+    let repo_base = &final_url[..pos];
+    let tag = final_url[pos + "/releases/tag/".len()..].split(['?', '#']).next().unwrap_or("").trim_end_matches('/').to_string();
+    if tag.is_empty() {
+        return Err(format!("未能从 {final_url} 提取 tag 版本号"));
+    }
+    let ver = tag.trim_start_matches('v').to_string();
+    let asset_name = asset_name_fn(&ver);
+    let dl_base = format!("{repo_base}/releases/download/{tag}");
+    let url = format!("{dl_base}/{asset_name}");
+    let mut expect = None;
+    if let Ok(sums) = get_text(&format!("{dl_base}/SHA256SUMS.txt"), 20) {
+        if let Some(hex) = parse_sha256_for_file(&sums, &asset_name) {
+            expect = Some(HashExpect::Sha256(hex));
+        }
+    }
+    Ok((ver, url, expect))
+}
+
+fn install_github_nsis(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, repo: &str, asset_name_fn: &dyn Fn(&str) -> String, label: &str, install_root: &Path, stage_dir: &Path) -> Result<(String, String), String> {
+    let (ver, url, expect) = github_nsis_release(repo, asset_name_fn)?;
+    (ctx.log)(&format!("从 GitHub 官方 Release 下载 {label} v{ver}…"));
+    if expect.is_none() {
+        (ctx.log)("提示：未获取到 SHA256SUMS 校验值，将使用官方 HTTPS 直链下载。");
+    }
+    let dest = stage_dir.join(format!("{app_id}-setup.exe"));
+    download_to_file(&url, &dest, expect.as_ref(), &|d, t| (ctx.progress)("正在下载官方安装包", download_ratio(d, t) * 88.0, d, t))?;
+    (ctx.progress)("正在静默安装（NSIS）", 92.0, 0, None);
+    exec_nsis(&dest, install_root, "user", ctx)?;
+    fs::remove_file(&dest).ok();
+    // NSIS 可能派生子进程后提前返回，轮询确认系统安装列表已登记（最多 45 秒）
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(45) {
+        if read_uninstall_apps().iter().any(|r| desktop_reg_matches(app_id, ed.id, &r.display_name, &r.uninstall_string)) {
+            (ctx.log)("已确认桌面版安装完成（系统安装列表已登记）。");
+            return Ok((ver, String::new()));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    (ctx.log)("静默安装进程已结束（若桌面尚未启动可稍候片刻查看开始菜单快捷方式）。");
+    Ok((ver, String::new()))
 }
 
 fn extract_urls_with(html: &str, needle: &str) -> Vec<String> {
@@ -653,6 +738,8 @@ pub fn desktop_reg_matches(app_id: &str, edition_id: &str, display_name: &str, u
     let us = uninstall_string.to_ascii_lowercase();
     match app_id {
         "workbuddy" => dn.starts_with("workbuddy ") || dn == "workbuddy",
+        "codex_plus" => dn == "codex++" || dn.starts_with("codex++ "),
+        "dsh" => edition_id == "desktop" && (dn.starts_with("dsh next") || dn.starts_with("dsh desktop")),
         "agy" => dn.contains("antigravity"),
         "zcode" => dn.contains("zcode"),
         "codebuddy" => (dn.starts_with("codebuddy") || us.contains("codebuddy")) && !dn.contains("cli") && !us.contains("codebuddy-cli"),
@@ -789,7 +876,8 @@ impl DetectCache {
                 }
                 return LocalInstall::default();
             }
-            MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno => {
+            MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno
+            | MethodKind::CodexPlusSetup | MethodKind::DshDesktopSetup => {
                 for r in &self.reg_apps {
                     if desktop_reg_matches(app_id, ed.id, &r.display_name, &r.uninstall_string) {
                         let dir = dir_from_reg_entry(r).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
@@ -1499,6 +1587,8 @@ pub fn execute_install(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec) -> Result<
         MethodKind::CodebuddyNative => super::plugins::install_codebuddy_native(ctx),
         MethodKind::OpenCodeDesktop => super::plugins::install_opencode_desktop(ctx),
         MethodKind::QoderCnInno => super::plugins::install_qoder_cn_ide(ctx),
+        MethodKind::CodexPlusSetup => install_github_nsis(ctx, app_id, ed, "BigPizzaV3/CodexPlusPlus", &codex_plus_asset_name, "Codex++", &install_root, &stage_dir),
+        MethodKind::DshDesktopSetup => install_github_nsis(ctx, app_id, ed, "anywhere-labs/deepseek-harness-desktop", &dsh_next_asset_name, "DSH NEXT 桌面版", &install_root, &stage_dir),
     }
 }
 

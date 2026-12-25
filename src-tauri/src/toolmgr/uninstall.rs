@@ -512,7 +512,8 @@ fn execute_uninstall(
         MethodKind::WingetMsix { .. } => {
             execute_msix_uninstall(app_id, log, &|st, pct| progress(st, pct))?;
         }
-        MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno => {
+        MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop | MethodKind::ZcodeDesktop | MethodKind::QoderCnInno
+        | MethodKind::CodexPlusSetup | MethodKind::DshDesktopSetup => {
             progress("正在执行官方静默卸载程序", 30.0);
             execute_desktop_uninstall(home, app_id, ed, log)?;
         }

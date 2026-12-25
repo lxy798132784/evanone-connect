@@ -199,6 +199,7 @@ fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
         claude_desktop::ID => claude_desktop::build(home, ctx),
         "codex" => codex::build(home, ctx),
         "codex_desktop" => alias_out(codex::build(home, ctx), id, "Codex 桌面版"),
+        "codex_plus" => alias_out(codex::build(home, ctx), id, &display_name(id)),
         opencode::ID => opencode::build(home, ctx),
         ccswitch::ID => ccswitch::build(home, ctx),
         gemini_cli::ID => gemini_cli::build(home, ctx),
@@ -216,6 +217,7 @@ fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
         "qoder_desktop" => qoder::build_single(home, ctx, "qoder_desktop", "Qoder IDE 桌面版", "QODER_CONFIG_DIR", ".qoder", "完全退出并重启 Qoder IDE 后，在模型选择里选用刚写入的供应商模型。"),
         grok_build::ID => grok_build::build(home, ctx),
         dsh::ID => dsh::build(home, ctx),
+        "dsh_desktop" => alias_out(dsh::build(home, ctx), id, &display_name(id)),
         "agy" => agy::build(home, ctx),
         "agy_desktop" => alias_out(agy::build(home, ctx), id, "Antigravity 桌面版"),
         omp::ID => omp::build(home, ctx),
@@ -226,10 +228,11 @@ fn build_builtin(home: &Path, id: &str, ctx: &Ctx) -> AdapterOutput {
 }
 
 fn find_binary_full(name: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH").unwrap_or_default();
-    for dir in std::env::split_paths(&paths) {
+    // 同时读取进程 PATH 与用户注册表 PATH，避免工具安装后未重启宿主进程时漏检
+    let eff = crate::toolmgr::runtime::current_effective_path(Path::new(""));
+    for dir in eff.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
         for ext in ["exe", "cmd", "bat", "ps1"] {
-            let p = dir.join(format!("{name}.{ext}"));
+            let p = Path::new(dir).join(format!("{name}.{ext}"));
             if p.is_file() {
                 return Some(p);
             }
@@ -274,7 +277,7 @@ const fn m(
     Meta { id, name, desc, path_hint, group, group_name, group_order, kind, badge, app_id, edition_id, logo }
 }
 
-/// 36 个独立版本卡片：CLI / 桌面版 / VS Code 插件 / VS 插件 / 国际版 / 国内版各自成卡，各自配置与安装按钮。
+/// 38 个独立版本卡片：CLI / 桌面版 / VS Code 插件 / VS 插件 / 国际版 / 国内版各自成卡，各自配置与安装按钮。
 const CATALOG: &[Meta] = &[
     // Anthropic
     m(claude::ID, "Claude Code CLI", "写入 ~/.claude/settings.json 的 env（ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 等）", "~/.claude/settings.json", "anthropic", "Anthropic", 1, "cli", "CLI", "claude_code", "cli", "claude_code.svg"),
@@ -283,6 +286,7 @@ const CATALOG: &[Meta] = &[
     // OpenAI
     m("codex", "Codex CLI", "写入 ~/.codex/config.toml（model_providers、wire_api、模型目录）与 auth.json（Codex 命令行）", "~/.codex/config.toml", "openai", "OpenAI", 2, "cli", "CLI", "codex", "cli", "codex.svg"),
     m("codex_desktop", "Codex 桌面版", "写入 Codex 桌面版读取的 ~/.codex/config.toml 与模型目录（与 CLI 共用原生配置，可单独自定义路径）", "~/.codex/config.toml", "openai", "OpenAI", 2, "desktop", "桌面版", "codex", "desktop", "codex.svg"),
+    m("codex_plus", "Codex++", "Codex 第三方增强宿主（BigPizzaV3/CodexPlusPlus），与 Codex 共用 ~/.codex/config.toml 与 auth.json；支持官方 GitHub 包安装/更新", "~/.codex/config.toml", "openai", "OpenAI", 2, "desktop", "桌面版 · Codex++", "codex_plus", "desktop", "codex.svg"),
     m("codex_vscode", "Codex VS Code 插件", "安装官方 openai.chatgpt 扩展；与 CLI 共用 ~/.codex/config.toml 与 auth.json", "~/.codex/config.toml", "openai", "OpenAI", 2, "plugin", "VS Code 插件", "codex", "vscode_ext", "codex.svg"),
     // Google
     m(gemini_cli::ID, "Gemini CLI", "写入 ~/.gemini/.env：GEMINI_API_KEY、GOOGLE_GEMINI_BASE_URL、GEMINI_MODEL", "~/.gemini/.env", "google", "Google", 3, "cli", "CLI", "gemini_cli", "cli", "gemini_cli.svg"),
@@ -306,7 +310,8 @@ const CATALOG: &[Meta] = &[
     m("qoder_desktop", "Qoder IDE 桌面版", "写入 Qoder IDE 使用的 ~/.qoder/settings.json 供应商配置（独立于国内版卡片）", "~/.qoder/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "desktop", "桌面版", "qoder", "desktop", "qoder.svg"),
     m("qoder_cn_desktop", "Qoder CN IDE 国内桌面版", "安装 Qoder CN IDE 国内桌面版并写 ~/.qoder-cn/settings.json（与国际版桌面版隔离）", "~/.qoder-cn/settings.json", "alibaba", "阿里巴巴（Qoder）", 6, "desktop", "桌面版 · 国内", "qoder", "desktop_cn", "qoder.svg"),
     // DeepSeek
-    m(dsh::ID, "DeepSeek Harness (DSH)", "写入 ~/.dsh/.credentials.yaml 与各 profile 的 cordis.patch.yml（llm-pi-ai 供应商）", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "cli", "CLI", "dsh", "cli", "dsh.svg"),
+    m(dsh::ID, "DeepSeek Harness (DSH) CLI", "写入 ~/.dsh/.credentials.yaml 与各 profile 的 cordis.patch.yml（llm-pi-ai 供应商）；仅匹配命令行 dsh", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "cli", "CLI", "dsh", "cli", "dsh.svg"),
+    m("dsh_desktop", "DeepSeek Harness 桌面版 (DSH NEXT)", "DSH NEXT 桌面应用（官方桌面版，默认不注入 PATH 中的 dsh 命令）；与 CLI 共用 ~/.dsh 凭据与模型供应商配置", "~/.dsh/.credentials.yaml + cordis.patch.yml", "deepseek", "DeepSeek（深度求索）", 7, "desktop", "桌面版 · DSH NEXT", "dsh", "desktop", "dsh.svg"),
     // MiniMax
     m(mcode::ID, "MiniMax MCode CLI", "写入 ~/.minimax/config.yaml 的 custom_provider", "~/.minimax/config.yaml", "minimax", "MiniMax", 8, "cli", "CLI", "mcode", "cli", "mcode.svg"),
     // 智谱
@@ -503,6 +508,9 @@ fn state_for_card(m: &Meta, home: &Path, env: &Env, reg_apps: &[crate::toolmgr::
             desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new()))
         }
         "qoder_desktop" | "qoder_cn_desktop" => {
+            desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new()))
+        }
+        "codex_plus" | "dsh_desktop" => {
             desktop_reg_state(m.app_id, m.edition_id, reg_apps).unwrap_or((false, String::new()))
         }
         "opencode_desktop" => {

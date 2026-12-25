@@ -1,7 +1,7 @@
 # Evanone Connect
 
 把 API Key 一键接入本机 AI 编程工具的 Windows 桌面应用（Tauri 2 + Rust + 原生前端）。
-支持**登录 evanone 本站账号**、**手动粘贴 Key（可接任意中转站 / OpenAI 兼容服务商）**、**第三方站点（20 套常见官方供应商与聚合模板，参考 CC Switch / Codex++）** 三种凭证来源；按**厂商 / 开源组**拆分为 **36 张独立版本卡片**（CLI、原生 CLI、桌面版、VS Code 插件、Visual Studio 插件、国际版、国内版各自独立），提供**安装、更新、卸载、打开本地路径**；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
+支持**登录 evanone 本站账号**、**手动粘贴 Key（可接任意中转站 / OpenAI 兼容服务商）**、**第三方站点（20 套常见官方供应商与聚合模板，参考 CC Switch / Codex++）** 三种凭证来源；按**厂商 / 开源组**拆分为 **38 张独立版本卡片**（CLI、原生 CLI、桌面版、VS Code 插件、Visual Studio 插件、国际版、国内版各自独立），提供**安装、更新、卸载、打开本地路径**；可从接口**自动拉取模型列表并勾选启用 / 停用**；写入前自动备份，可一键回滚。
 
 > 仓库：http://127.0.0.1:3000/lxy798132784/evanone-connect
 
@@ -9,7 +9,7 @@
 
 ### 0. 界面布局（参考 cc-switch / Codex++）
 - **左侧固定步骤栏 + 右侧单工作区 + 底部固定操作栏**：依次分为「连接与 Key」「模型列表」「目标应用」「高级设置」「导入记录」五个面板，同一时间只展示一个任务，不再上下堆叠长页；「预览并导入」常驻窗口底部，随时可点。
-- **36 张独立版本卡片与厂商分组**：拆分为 Anthropic、OpenAI、Google、Moonshot AI（Kimi）、腾讯、阿里巴巴（Qoder）、DeepSeek、MiniMax、智谱（Z.ai）、xAI、GitHub 与最后的「开源组」共 12 个分组；CLI、原生 CLI、桌面版、编辑器插件、Qoder 国际 CLI / 国内 CLI 各自成卡、独立配置。支持「全部 / 已安装 / 已选」筛选、厂商分组下拉筛选、搜索、「全选本组 / 取消本组」，长描述与写入路径收进卡片悬停提示；每张卡片右上角有「编辑」铅笔按钮（仅官方账号的 `codebuddy_vs` 卡无第三方 Key 规则，不开放编辑）。
+- **38 张独立版本卡片与厂商分组**：拆分为 Anthropic、OpenAI、Google、Moonshot AI（Kimi）、腾讯、阿里巴巴（Qoder）、DeepSeek、MiniMax、智谱（Z.ai）、xAI、GitHub 与最后的「开源组」共 12 个分组；CLI、原生 CLI、桌面版、编辑器插件、Qoder 国际 CLI / 国内 CLI 各自成卡、独立配置。支持「全部 / 已安装 / 已选」筛选、厂商分组下拉筛选、搜索、「全选本组 / 取消本组」，长描述与写入路径收进卡片悬停提示；每张卡片右上角有「编辑」铅笔按钮（仅官方账号的 `codebuddy_vs` 卡无第三方 Key 规则，不开放编辑）。
 - **官网一键跳转（推广 evanone 中转站）**：顶栏常驻 `evanone.com ↗` 胶囊按钮、左侧栏底部 `evanone 中转站` 推广卡（「访问 evanone.com」）、「连接与 Key」页内的「打开官网 / 注册领取 Key」入口；点击后由 Rust 调用系统默认浏览器打开当前站点地址（仅允许 http/https），不在应用内 WebView 跳转，也不影响已选应用。
 - **模型列表工具条**：支持按名称搜索、「只看已启用」、「全部启用 / 全部停用」。
 - **双主题**：默认 Dark Lab 深色，左侧栏底部按钮可切换 Warm Paper 浅色并记忆；窗口默认 `1180×820`（最小 `980×700`），窄屏自动折叠为图标栏或顶部横向标签。
@@ -38,7 +38,7 @@
 
 
 ### 2.6 独立版本管理：安装 / 更新 / 卸载 / 打开本地路径（v0.8）
-- **一个卡片只对应一个独立版本**：36 张卡片与后端 `(app_id, edition_id)` 一一对应（如 `codex` = Codex CLI、`codex_desktop` = Codex 桌面版；`qoder` = Qoder CLI 国际版、`qoder_cn` = Qoder CLI 国内版、`qoder_desktop` = Qoder IDE 国际桌面版、`qoder_cn_desktop` = Qoder CN IDE 国内桌面版）。安装/更新弹窗只列出当前卡片这一个版本（查询传入 `editionId`），不会把不同版本放在一起切换或互相覆盖。
+- **一个卡片只对应一个独立版本**：38 张卡片与后端 `(app_id, edition_id)` 一一对应（如 `codex` = Codex CLI、`codex_desktop` = Codex 桌面版；`qoder` = Qoder CLI 国际版、`qoder_cn` = Qoder CLI 国内版、`qoder_desktop` = Qoder IDE 国际桌面版、`qoder_cn_desktop` = Qoder CN IDE 国内桌面版）。安装/更新弹窗只列出当前卡片这一个版本（查询传入 `editionId`），不会把不同版本放在一起切换或互相覆盖。
 - **四按钮状态矩阵（启用 / 禁用 / 真实隐藏）**：
   - 未安装且无运行任务：`安装` 显示可用、`更新` 隐藏、`卸载` 显示禁用、`打开本地路径` 显示禁用；
   - 已安装且无运行任务：`安装` 隐藏、`更新` 显示可用、`卸载` 显示可用、`打开本地路径` 显示可用；
@@ -76,7 +76,7 @@
 
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
-本机共 **36 张独立版本卡片**（覆盖 20 个产品的 36 个独立版本形态）：
+本机共 **38 张独立版本卡片**（覆盖 21 个产品/项目的 38 个独立版本形态）：
 
 | 应用 | 形态 | 写入位置 | 写入内容 |
 |---|---|---|---|
@@ -84,6 +84,7 @@
 | Claude 桌面版 | 桌面版（3p 第三方推理） | `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json`、`configLibrary\<id>.json`、`_meta.json` | 确保 `deploymentMode = "3p"`；新增/更新名为 `Evanone` 的 gateway 配置（`inferenceGatewayBaseUrl` / `inferenceGatewayApiKey` / `inferenceModels` = 启用模型）；`_meta.json` 登记并指向它，保留其它条目 |
 | Codex CLI（卡片 `codex`） | CLI | `~/.codex/config.toml` + `auth.json` + `evanone-model-catalog.json` | `model_provider = "evanone"`、`model`、`model_catalog_json`、`[model_providers.evanone]`（`base_url` / `wire_api = "responses"` / `requires_openai_auth = true`）；`auth.json` 的 `OPENAI_API_KEY`；按启用模型生成完整目录（含 `base_instructions`）；`toml_edit` 就地改，注释与 MCP 保留 |
 | Codex 桌面版（卡片 `codex_desktop`） | 桌面版 | `~/.codex/config.toml` 与模型目录（与 CLI 共用原生配置，可单独自定义规则） | 独立 MSIX 安装/卸载与四按钮状态；写入 `wire_api` 随 `codex_wire_api` 设置 |
+| Codex++（卡片 `codex_plus`） | 桌面版 · 增强宿主 | `~/.codex/config.toml` + `auth.json`（与 Codex 共用） | BigPizzaV3/CodexPlusPlus 官方 GitHub NSIS 包安装/更新（读取 `SHA256SUMS.txt` 校验哈希）与 NSIS 安全卸载；按系统注册表 `Codex++` 安装项探测并读取实际安装目录与版本；卸载保留 `~/.codex` 全部配置 |
 | OpenCode | CLI | `~/.config/opencode/opencode.json(c)` | v2 `providers.evanone`（`anthropic-compatible`、`settings.baseURL`、`settings.apiKey`、`models` = 启用模型）+ 顶层 `model`；v1 回退 `provider` + `npm` |
 | CC Switch | 桌面版 | `~/.cc-switch/cc-switch.db`（SQLite） | 新增/更新 `evanone-claude`、`evanone-codex` 两行（`is_current` 保持 0）；表结构校验 + `VACUUM INTO` 快照 + SQL undo |
 | Gemini CLI | CLI | `~/.gemini/.env` | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL`（合并已有 `.env`，其余变量逐行保留） |
@@ -100,7 +101,8 @@
 | Qoder CLI 国内版（卡片 `qoder_cn`） | CLI · 国内版 | 只写 `~/.qoder-cn/settings.json`（`QODERCN_CONFIG_DIR`） | `providers.evanone`；绝不碰国际版目录 |
 | Qoder IDE 桌面版（卡片 `qoder_desktop`） | 桌面版 | `~/.qoder/settings.json` | 独立 Inno 安装与卡片自定义规则 |
 | Grok Build | CLI | `~/.grok/config.toml` | `[models].default` + 每个启用模型一条 `[model."evanone/<模型>"]`（`model` / `base_url` / `name` / `api_key` / `api_backend = "responses"` / `context_window`） |
-| DeepSeek Harness | CLI / 桌面版 | `~/.dsh/.credentials.yaml` + `profiles/*/cordis.patch.yml` | Key 存 `refs.EVANONE_CONNECT_API_KEY`，各 profile 的 `llm-pi-ai` 补丁新增 `providers.evanone`（只按变量名引用 Key）；遇到 YAML 锚点/标签会拒绝写入 |
+| DeepSeek Harness (DSH) CLI（卡片 `dsh`） | CLI | `~/.dsh/.credentials.yaml` + `profiles/*/cordis.patch.yml` | Key 存 `refs.EVANONE_CONNECT_API_KEY`，各 profile 的 `llm-pi-ai` 补丁新增 `providers.evanone`（只按变量名引用 Key）；遇到 YAML 锚点/标签会拒绝写入；只匹配 PATH 上的 `dsh` 命令（npm 包 `@deepseek-ai/dsh`） |
+| DeepSeek Harness 桌面版 (DSH NEXT)（卡片 `dsh_desktop`） | 桌面版 · DSH NEXT | 同上（与 DSH 共用 `~/.dsh` 配置） | 官方桌面应用（`anywhere-labs/deepseek-harness-desktop`）GitHub NSIS 包静默安装并校验 `SHA256SUMS.txt`；按系统注册表 `DSH NEXT` 安装项识别（桌面版默认不往 PATH 注入 `dsh` 命令，因此「DSH CLI 未安装 + DSH NEXT 桌面版已安装」是正常组合）；卸载只移除程序本体，保留 `~/.dsh` 凭据与配置 |
 | Antigravity CLI（卡片 `agy`） | CLI | `~/.gemini/config/config.json` | Enterprise Gateway：`gateway.enabled = true`、`url`（去掉 `/v1` 尾段）、`apiKey`、`wireProtocol = "openai"` 及 `models` 列表；启用第三方网关会提示可回滚 |
 | Antigravity 桌面版（卡片 `agy_desktop`） | 桌面版 | `~/.gemini/config/config.json` | 独立 NSIS 桌面版安装与卡片自定义规则 |
 | Oh My Pi (omp) | CLI | `~/.omp/agent/models.yml`（兼容 `models.yaml`、`PI_CONFIG_DIR`） | `providers.evanone`（`baseUrl` / `api = "openai-completions"` / `apiKey` / `models`）；不动 `config.yml` 的 `modelRoles.default` |
@@ -117,7 +119,11 @@
 | OpenCode 桌面版（卡片 `opencode_desktop`） | 桌面版 · 开源 | `~/.config/opencode/opencode.json`（独立卡片规则） | 官方桌面安装包静默安装/卸载与注册表版本探测 |
 | Qoder CN IDE 国内桌面版（卡片 `qoder_cn_desktop`） | 桌面版 · 国内 | `~/.qoder-cn/settings.json`（`qoder::build_single`） | 国内版 `providers.evanone` 配置；与国际桌面版配置、注册表、安装目录完全隔离 |
 
-**安装探测**：配置目录、`PATH` / `%APPDATA%\npm` / `~/.local/bin` 可执行文件、`WindowsApps` / `Packages` 的 MSIX 包（`OpenAI.Codex_*`、`AnthropicPBC.Claude_*`）、开始菜单快捷方式（`Codex++`、`CC Switch`、`WorkBuddy` 等），以及上表列出的环境变量与配置目录；找到的应用默认勾选。
+**安装探测口径（v0.7 起收紧，v0.8.2 补充）**：卡片上的「已安装」按**真实程序、安装项或扩展存在**判定，不再仅凭配置目录存在：
+- **CLI 卡**：查找对应可执行文件 / shim（如 `claude.exe`/`claude.cmd`、`codex.exe`/`codex.cmd`、`dsh.cmd`），范围包括进程 PATH、用户注册表 PATH 与各卡默认/历史安装目录；npm 型 CLI 只认 `.cmd/.bat/.ps1` 或同级 `node_modules/<pkg>` 存在，避免原生 `.exe` 或同名文件被误判为 npm 版。
+- **桌面版卡**：按系统注册表卸载项（`DisplayName` 与卸载串，区分国内/国际版）或 MSIX 包（`WindowsApps` / `Packages`，排除 `PrimaryRuntime`）判定，并从 `InstallLocation` / 卸载器路径解析真实安装位置与版本号。
+- **插件卡**：VS Code 插件扫描扩展目录并排除 `.obsolete`；Visual Studio 插件扫描各 VS 实例扩展目录下的 `extension.vsixmanifest`。
+- **为什么升级后「已安装」数量可能与老版本不同**：v0.6 及以前把「存在配置目录（如 `~/.claude`、`~/.gemini`、`~/.copilot`、`~/.dsh`）」也算作已安装，容易误报——例如 Antigravity 会创建 `~/.gemini`，VS Code Copilot 插件会创建 `~/.copilot/ide`，Claude 桌面版/运行时会留下 `~/.claude`，但它们并不代表 `gemini` / `copilot` / `claude` 命令行已安装；同时老版本把桌面应用、插件与 CLI 混在一张卡上，拆分后 CodeBuddy（实际是 VS 2022 插件）和 DSH NEXT 桌面版（不注入 PATH 的 `dsh` 命令）在旧 CLI 卡上就不亮了。收紧口径后误报不再出现，而 Codex++、DSH NEXT 桌面版等真实安装的客户端现已提供专属独立卡准确识别。
 
 ## 安全与不破坏原配置
 
@@ -144,7 +150,7 @@ evanone-connect/
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
 │  │  ├─ toolmgr/           一键安装/更新/卸载模块（mod.rs 任务调度与命令、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
-│  │  ├─ adapters/         mod.rs（36 卡片注册表/分组/探测） + 20 个客户端适配器
+│  │  ├─ adapters/         mod.rs（38 卡片注册表/分组/探测） + 20 个客户端适配器
 │  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
 │  └─ icons/
@@ -166,7 +172,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.1_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.1_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.2_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.2_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

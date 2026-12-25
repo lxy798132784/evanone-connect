@@ -1213,7 +1213,7 @@ fn copilot_cli_byok_merge_and_idempotent() {
 fn catalog_all_supported_and_buildable() {
     let home = tmp_home("catalog");
     let targets = adapters::detect_all(&home);
-    assert_eq!(targets.len(), 36, "36 independent edition cards expected");
+    assert_eq!(targets.len(), 38, "38 independent edition cards expected");
     assert!(crate::adapters::is_codex_msix_dir("OpenAI.ChatGPT_26.1218.0_x64__2p2nqsd0c76g0"));
     assert!(crate::adapters::is_codex_msix_dir("openai.codex_1.0_x64__abc"));
     assert!(!crate::adapters::is_codex_msix_dir("openai.chatgpt.primaryruntime_x64"));
@@ -1279,6 +1279,8 @@ fn catalog_all_supported_and_buildable() {
         ("opencode_vscode", "opencode", "vscode_ext", "opensource", "plugin", ".config/opencode/opencode.json"),
         ("opencode_desktop", "opencode", "desktop", "opensource", "desktop", ".config/opencode/opencode.json"),
         ("qoder_cn_desktop", "qoder", "desktop_cn", "alibaba", "desktop", ".qoder-cn/settings.json"),
+        ("codex_plus", "codex_plus", "desktop", "openai", "desktop", ".codex/config.toml"),
+        ("dsh_desktop", "dsh", "desktop", "deepseek", "desktop", ".credentials.yaml"),
     ];
     for (tid, app_id, eid, group, kind, cfg_frag) in new_cards {
         let t = targets.iter().find(|x| x.id == *tid).unwrap_or_else(|| panic!("missing card {tid}"));
@@ -1486,4 +1488,82 @@ fn open_external_url_validation_rejects_bad_schemes() {
     assert!(crate::open_external_impl("javascript:alert(1)").is_err());
     assert!(crate::open_external_impl("https://evil.com/a b").is_err());
     assert!(crate::open_external_impl("https://").is_err());
+}
+
+
+#[test]
+fn codex_plus_and_dsh_desktop_registry_matching() {
+    use crate::toolmgr::plans::{default_dir_for, desktop_reg_matches, editions_for, find_edition, MethodKind};
+    assert!(desktop_reg_matches("codex_plus", "desktop", "Codex++", "D://Codex++//uninstall.exe"));
+    assert!(!desktop_reg_matches("codex_plus", "desktop", "Codex", "C://Codex//uninstall.exe"));
+    assert!(!desktop_reg_matches("codex_plus", "desktop", "Codex CLI", "C://Codex//uninstall.exe"));
+    assert!(!desktop_reg_matches("codex_plus", "desktop", "ChatGPT", "C://ChatGPT//uninstall.exe"));
+
+    assert!(desktop_reg_matches("dsh", "desktop", "DSH NEXT 2.0.29-next", r#""D:\DSH\DSH NEXT\Uninstall DSH NEXT.exe" /currentuser"#));
+    assert!(desktop_reg_matches("dsh", "desktop", "DSH Desktop", "D://DSH//Uninstall.exe"));
+    assert!(!desktop_reg_matches("dsh", "desktop", "DeepSeek CLI", "D://DSH//cli//uninstall.exe"));
+    assert!(!desktop_reg_matches("dsh", "cli", "DSH NEXT 2.0.29-next", "D://DSH//DSH NEXT//uninstall.exe"));
+
+    let home = std::path::Path::new("C://Users//probe");
+    let dsh_desktop = find_edition("dsh", "desktop").expect("dsh/desktop edition spec");
+    assert!(matches!(dsh_desktop.method, MethodKind::DshDesktopSetup));
+    assert!(dsh_desktop.supports_custom_dir);
+    assert!(dsh_desktop.large_download);
+    assert!(find_edition("dsh", "cli").is_some());
+    assert_eq!(editions_for("dsh").len(), 2);
+    assert!(default_dir_for(home, "dsh", &dsh_desktop).ends_with("DSH NEXT"));
+
+    let cp = find_edition("codex_plus", "desktop").expect("codex_plus/desktop edition spec");
+    assert!(matches!(cp.method, MethodKind::CodexPlusSetup));
+    assert!(cp.supports_custom_dir);
+    assert!(default_dir_for(home, "codex_plus", &cp).to_string_lossy().replace('\\', "/").ends_with("Programs/Codex++"));
+}
+
+#[test]
+#[ignore]
+fn real_codex_plus_and_dsh_desktop_detect_smoke() {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).expect("USERPROFILE");
+    let all = adapters::detect_all(&home);
+    for t in all.iter().filter(|t| t.installed) {
+        println!("INSTALLED_NOW: {} ({}) dir={}", t.id, t.name, t.install_dir);
+    }
+    let cp = all.iter().find(|t| t.id == "codex_plus").unwrap();
+    assert!(cp.installed && cp.install_dir.contains("Codex++"), "Codex++ should be detected on this machine: {cp:?}");
+    let dd = all.iter().find(|t| t.id == "dsh_desktop").unwrap();
+    assert!(dd.installed && dd.install_dir.contains("DSH"), "DSH NEXT desktop should be detected on this machine: {dd:?}");
+    let dcli = all.iter().find(|t| t.id == "dsh").unwrap();
+    assert!(!dcli.installed, "DSH CLI must not be confused with DSH NEXT desktop when dsh not on PATH");
+    // 旧误报不应回来：~/.gemini（Antigravity）、~/.copilot（IDE 插件目录）不算对应 CLI 已安装
+    assert!(!all.iter().find(|t| t.id == "gemini_cli").unwrap().installed);
+    assert!(!all.iter().find(|t| t.id == "copilot_cli").unwrap().installed);
+}
+
+#[test]
+#[ignore]
+fn real_github_nsis_release_fetch_smoke() {
+    use crate::toolmgr::plans::{fetch_latest_version, find_edition};
+    let home = PathBuf::from("C://probe-home");
+    let cp_ed = find_edition("codex_plus", "desktop").unwrap();
+    let cp_ver = fetch_latest_version(&home, "codex_plus", &cp_ed, false).expect("codex plus latest version query").unwrap();
+    println!("CodexPlusPlus latest version: {cp_ver}");
+    assert!(!cp_ver.is_empty() && cp_ver.chars().next().unwrap().is_ascii_digit());
+    let dd_ed = find_edition("dsh", "desktop").unwrap();
+    let dd_ver = fetch_latest_version(&home, "dsh", &dd_ed, false).expect("dsh next latest version query").unwrap();
+    println!("DSH NEXT latest version: {dd_ver}");
+    assert!(!dd_ver.is_empty() && dd_ver.chars().next().unwrap().is_ascii_digit());
+}
+
+#[test]
+fn github_sha256sums_parse_and_asset_names() {
+    let sums = "82f7f74e31431d0c97e4c1037b6d0055ba00bb711952b4ee1ef2ca0e44a751c2  CodexPlusPlus-2.9.19-windows-x64-setup.exe\n\
+                1af3d0d84f4ebfd9a4122d095734fb40c25d47439ce27fde8f3e5e1727c1399a *CodexPlusPlus-2.9.19-windows-x64.zip\n";
+    assert_eq!(
+        crate::toolmgr::plans::parse_sha256_for_file(sums, "CodexPlusPlus-2.9.19-windows-x64-setup.exe").as_deref(),
+        Some("82f7f74e31431d0c97e4c1037b6d0055ba00bb711952b4ee1ef2ca0e44a751c2")
+    );
+    assert_eq!(
+        crate::toolmgr::plans::parse_sha256_for_file(sums, "CodexPlusPlus-2.9.19-windows-x64.zip").as_deref(),
+        Some("1af3d0d84f4ebfd9a4122d095734fb40c25d47439ce27fde8f3e5e1727c1399a")
+    );
+    assert!(crate::toolmgr::plans::parse_sha256_for_file(sums, "missing.exe").is_none());
 }

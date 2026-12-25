@@ -641,7 +641,7 @@ fn fallback_rules(home: &Path, id: &str, ctx: &Ctx) -> Vec<TargetFileRule> {
     .to_string();
     match id {
         "claude_code" | "claude_code_vscode" => vec![fb("~/.claude/settings.json".into(), r#"{"env":{"ANTHROPIC_BASE_URL":"{{base_anthropic}}","ANTHROPIC_AUTH_TOKEN":"{{key}}"}}"#, true)],
-        "codex" | "codex_desktop" | "codex_vscode" => vec![fb(
+        "codex" | "codex_desktop" | "codex_vscode" | "codex_plus" => vec![fb(
             "~/.codex/config.toml".into(),
             &format!("model_provider = \"evanone\"\n\n[model_providers.evanone]\nname = \"{}\"\nbase_url = \"{{{{base_openai}}}}\"\nwire_api = \"{{{{codex_wire_api}}}}\"\nrequires_openai_auth = true\n", ctx.provider_name),
             true,

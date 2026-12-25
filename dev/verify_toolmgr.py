@@ -1,4 +1,4 @@
-"""v0.8 综合验证：36 独立版本分组（含 VS Code 插件、VS 2022 插件、原生 CLI 与新增桌面版）、
+"""v0.8 综合验证：38 独立版本分组（含 VS Code 插件、VS 2022 插件、原生 CLI、Codex++ 与 DSH NEXT 桌面版）、
 四按钮三态矩阵、VS 实例下拉兼容性禁用、宿主未就绪禁用、纯账号插件安全跳过、单版本安装/更新/卸载、
 第三方站点 20 模板、手动 Key 自定义地址、双主题对比度与响应式无溢出。
 """
@@ -135,7 +135,7 @@ def main():
                 };
             })()""")
             print("groups:", g)
-            ok(g["count"] == 36 and g["sumCards"] == 36 and g["pairKeys"] == 36, f"36 unique cards: {g}")
+            ok(g["count"] == 38 and g["sumCards"] == 38 and g["pairKeys"] == 38, f"38 unique cards: {g}")
             ok(g["groupCount"] == 12 and g["lastGroup"] == "opensource" and g["optionCount"] == 13, f"group ordering/select: {g}")
             ok(g["aliVis"] == 4 and g["aliGroupsVisible"] == 1 and g["aliSelected"], f"group filter/select-all: {g}")
             ok(g["qoderVis"] == 4 and "国际" in g["qoderBadges"][0] and "国内" in g["qoderBadges"][1], f"qoder badges/search: {g}")
@@ -209,8 +209,37 @@ def main():
             })()""")
             print("v08 card meta:", v08_meta)
             ok(not v08_meta["mismatches"], f"v08 card meta mismatches: {v08_meta['mismatches']}")
-            ok(v08_meta["gcounts"] == {"anthropic": 3, "openai": 3, "google": 4, "moonshot": 3, "tencent": 6, "alibaba": 4, "deepseek": 1, "minimax": 1, "zai": 1, "xai": 1, "github": 1, "opensource": 8}, f"group counts: {v08_meta['gcounts']}")
+            ok(v08_meta["gcounts"] == {"anthropic": 3, "openai": 4, "google": 4, "moonshot": 3, "tencent": 6, "alibaba": 4, "deepseek": 2, "minimax": 1, "zai": 1, "xai": 1, "github": 1, "opensource": 8}, f"group counts: {v08_meta['gcounts']}")
             ok(v08_meta["visCards"] == 6, f"VS Code search should match 6 plugin cards: {v08_meta['visCards']}")
+
+            # v0.8.2 新增 Codex++ 与 DSH NEXT 桌面版卡片：元数据、分组归属、共享配置提示与单版本弹窗
+            v082 = evj(p, """(async function(){
+                const cp = targets.find(t => t.id === 'codex_plus');
+                const dd = targets.find(t => t.id === 'dsh_desktop');
+                const metaOk = !!(cp && dd
+                    && cp.group === 'openai' && cp.kind === 'desktop' && cp.app_id === 'codex_plus' && cp.edition_id === 'desktop' && cp.path_hint === '~/.codex/config.toml'
+                    && dd.group === 'deepseek' && dd.kind === 'desktop' && dd.app_id === 'dsh' && dd.edition_id === 'desktop' && dd.path_hint.indexOf('.dsh') >= 0
+                    && document.querySelector('#targets .target[data-id="codex_plus"]')
+                    && document.querySelector('#targets .target[data-id="dsh_desktop"]'));
+                const modals = {};
+                for (const id of ['codex_plus', 'dsh_desktop']) {
+                    await openInstallModal(id, 'install');
+                    modals[id] = {
+                        title: document.getElementById('modalTitle').textContent,
+                        rows: document.querySelectorAll('.im-ed-row').length,
+                        eid: (document.querySelector('.im-ed-row')||{dataset:{}}).dataset.eid,
+                        dirInput: !!document.getElementById('imDirInput'),
+                        mirror: (document.getElementById('imMirror') && !document.getElementById('imMirror').closest('[hidden]')) ? true : false
+                    };
+                    closeModal();
+                    await new Promise(r => setTimeout(r, 80));
+                }
+                return { metaOk, modals, cliName: (targets.find(t => t.id === 'dsh')||{}).name || '' };
+            })()""")
+            print("v0.8.2 Codex++ / DSH desktop cards:", v082)
+            ok(v082["metaOk"], f"v0.8.2 card metadata mismatch: {v082}")
+            ok(v082["modals"]["codex_plus"]["rows"] == 1 and v082["modals"]["codex_plus"]["eid"] == "desktop" and v082["modals"]["codex_plus"]["dirInput"] and "Codex++" in v082["modals"]["codex_plus"]["title"], f"codex_plus modal: {v082['modals']['codex_plus']}")
+            ok(v082["modals"]["dsh_desktop"]["rows"] == 1 and v082["modals"]["dsh_desktop"]["eid"] == "desktop" and v082["modals"]["dsh_desktop"]["dirInput"], f"dsh_desktop modal: {v082['modals']['dsh_desktop']}")
 
             v08_vs_card = evj(p, """(function(){
                 function st(id){
