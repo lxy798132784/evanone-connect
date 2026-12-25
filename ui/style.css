@@ -803,6 +803,53 @@ td.a { color: var(--accent-2-text); }
 .res-line { font-size: 12px; color: var(--text-muted); margin-top: 5px; line-height: 1.6; }
 .res-line.warn { color: var(--warning); }
 
+/* 运行错误弹窗（独立于通用 #overlay，可叠加在安装/导入弹窗之上） */
+.err-overlay { z-index: 80; }
+.modal.err-modal {
+  width: min(640px, 94vw);
+  max-height: 86vh;
+  border-color: var(--error-line);
+}
+.err-modal-head { border-bottom-color: var(--error-line); background: var(--error-soft); }
+.err-head-main { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.err-head-ico {
+  width: 32px; height: 32px; flex: none; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--error); color: #FFFFFF; font-weight: 700; font-size: 17px;
+}
+[data-theme="dark"] .err-head-ico { color: #1B0B0E; }
+.err-tag-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.err-tag {
+  font-size: 11.5px; padding: 2px 9px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text-muted);
+  max-width: 100%; overflow-wrap: anywhere;
+}
+.err-msg-label { font-size: 12px; font-weight: 600; color: var(--text-muted); margin: 0 0 6px; }
+.err-msg-box {
+  margin: 0; padding: 12px 14px; border-radius: var(--radius-md);
+  background: var(--error-soft); border: 1px solid var(--error-line); color: var(--error);
+  font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+  max-height: 220px; overflow-y: auto; user-select: text;
+}
+.err-hint-box {
+  margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-md);
+  background: var(--bg); border: 1px solid var(--line); color: var(--text);
+  font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
+}
+.err-hint-box strong { color: var(--text); }
+.err-logs-details { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); }
+.err-logs-details summary { padding: 8px 12px; cursor: pointer; font-size: 12.5px; color: var(--text-muted); user-select: none; }
+.err-logs-pre {
+  margin: 0; padding: 0 12px 10px; max-height: 200px; overflow: auto;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.55; color: var(--text);
+  white-space: pre-wrap; word-break: break-word;
+}
+.err-modal-foot { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.err-modal-foot .foot-left, .err-modal-foot .foot-right { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 720px) {
+  .err-modal-foot { justify-content: flex-end; }
+}
+
 .toast {
   position: fixed;
   left: 50%;
@@ -1172,6 +1219,13 @@ td.a { color: var(--accent-2-text); }
 
 /* ---------- 卡片安装 / 更新按钮 ---------- */
 .t-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.t-fail-strip {
+  margin-top: 6px; padding: 4px 8px; width: 100%; text-align: left;
+  font: inherit; font-size: 11px; border-radius: var(--radius-sm);
+  color: var(--error); background: var(--error-soft); border: 1px solid var(--error-line);
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.t-fail-strip:hover { border-color: var(--error); }
 .t-act {
   font: inherit;
   height: 24px;

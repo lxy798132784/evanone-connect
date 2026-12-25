@@ -53,7 +53,7 @@ const knownToolTaskStatus = new Map();
 const VIEW_META = {
   connect: { title: "连接与 Key", sub: "账号登录本站、手动粘贴 Key（可接其他中转站）或选择第三方官方模板", next: "models", nextLabel: "下一步：模型列表" },
   models: { title: "模型列表", sub: "点选要导入的模型，未启用的模型不会写入目标客户端", next: "targets", nextLabel: "下一步：目标应用" },
-  targets: { title: "目标应用", sub: "按厂商与开源分组展示 26 个独立版本：安装、更新、卸载与打开本地路径各自独立", next: null, nextLabel: "" },
+  targets: { title: "目标应用", sub: "按厂商与开源分组展示 36 个独立版本：安装、更新、卸载与打开本地路径各自独立", next: null, nextLabel: "" },
   advanced: { title: "高级设置", sub: "自定义接口地址与默认模型映射，通常保持默认即可", next: "targets", nextLabel: "返回目标应用" },
   history: { title: "导入记录", sub: "每次导入自动生成备份事务，出现异常可一键回滚", next: "connect", nextLabel: "去配置 Key" },
 };
@@ -172,11 +172,18 @@ function scheduleSave() {
     try {
       settings = collectSettings();
       await invoke("save_settings", { settings });
+      saveWarned = false;
     } catch (e) {
       if (!saveWarned) {
         saveWarned = true;
-        const msg = String(e).replace(/^Error:\s*/, "").split("\n")[0];
+        const msg = cleanErrText(e).split("\n")[0];
         toast("设置保存失败（本次修改只在本次运行生效）：" + msg);
+        showErrorModal({
+          title: "自动保存设置失败",
+          sub: "界面上的修改仅在本次运行内有效，重启后可能丢失",
+          message: e,
+          hint: "请检查 %APPDATA%\\com.evanone.connect\\settings.json 是否可写、磁盘空间是否充足或被安全软件锁定。本提示在设置成功保存前不会重复弹出。",
+        });
       }
     }
   }, 250);
@@ -276,8 +283,13 @@ async function doLogin() {
     else updateActionState();
   } catch (e) {
     note.classList.add("err");
-    note.textContent = String(e);
-    toast("登录失败");
+    note.textContent = cleanErrText(e);
+    showErrorModal({
+      title: "账号登录失败",
+      context: site,
+      message: e,
+      hint: "请确认账号与密码正确、站点地址可正常访问；若本站暂时不可用，也可切换到「手动粘贴 Key」或「第三方站点」直接填 Key 使用。",
+    });
   }
   $("#loginBtn").disabled = false;
 }
@@ -386,9 +398,17 @@ async function fetchModels(auto = false) {
     await invoke("save_settings", { settings });
     toast(`已获取 ${res.models.length} 个模型`);
   } catch (e) {
-    const msg = String(e).replace(/^Error:\s*/, "");
+    const msg = cleanErrText(e);
     toast("获取模型失败：" + msg.split("\n")[0]);
     renderModels();
+    if (!auto) {
+      showErrorModal({
+        title: "获取模型列表失败",
+        context: settings && settings.base_openai ? settings.base_openai : "",
+        message: e,
+        hint: "请检查 API Key 是否有效且额度充足、接口地址是否正确、网络或代理是否可用。若上游不提供 /models 接口，可在「高级设置 → 模型列表接口地址」单独指定，或直接在「默认模型」中手动填写模型名后继续导入。",
+      });
+    }
   }
   fetchingModels = false;
   btn.disabled = false;
@@ -580,6 +600,8 @@ function renderTargets() {
       $(".t-open-path", el).addEventListener("click", (e) => { e.stopPropagation(); openLocalPath(t.id); });
       const viewTaskBtn = $(".t-view-task", el);
       if (viewTaskBtn) viewTaskBtn.addEventListener("click", (e) => { e.stopPropagation(); openRunningTaskModal(t.id); });
+      const failStrip = $(".t-fail-strip", el);
+      if (failStrip) failStrip.addEventListener("click", (e) => { e.stopPropagation(); openLastFailedTaskForCard(t.id); });
       grid.appendChild(el);
     }
     wrap.appendChild(gEl);
@@ -682,6 +704,8 @@ function closeModal() {
     clearTimeout(editorState.timer);
     editorState = null;
   }
+  errorQueue = [];
+  closeErrorModal(false);
 }
 
 let toastTimer = null;
@@ -692,6 +716,212 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 3600);
 }
+
+/* ---------------- 统一运行错误弹窗（独立于 #overlay，可叠加显示） ---------------- */
+
+let errorQueue = [];
+let errorModalOpen = false;
+let currentErrorItem = null;
+let lastErrorFingerprint = "";
+let lastErrorAt = 0;
+let errorModalBound = false;
+const reportedTaskErrors = new Set();
+
+function cleanErrText(v) {
+  let s = String(v ?? "").replace(/^Error:\s*/, "").replace(/^Uncaught\s+(?:Error:\s*)?/, "").trim();
+  // 防止错误堆栈或 URL 中意外带出完整 Key
+  s = s.replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, (m) => m.slice(0, 5) + "••••••" + m.slice(-4));
+  return s || "未知错误（未返回具体原因）";
+}
+
+function defaultErrorHint(raw) {
+  const s = String(raw || "").toLowerCase();
+  if (/timeout|timed out|超时|econn|enotfound|network|dns|ssl|tls/.test(s)) {
+    return "网络请求未成功：请检查网络连接与系统代理设置；安装任务可返回弹窗勾选「国内镜像加速」后重试。";
+  }
+  if (/devenv|正在运行|占用|锁定|in use|locked|another process/.test(s)) {
+    return "目标程序或宿主编辑器正在运行导致文件被占用：请先完全关闭对应软件（Visual Studio 插件需关闭所有 devenv.exe 窗口）后重试。";
+  }
+  if (/拒绝访问|denied|os error 5|权限|administrator|elevat/.test(s)) {
+    return "权限不足：请关闭安全软件拦截提示后重试，或在系统弹出的 UAC 确认框中点击「是」允许授权。";
+  }
+  if (/json|toml|yaml/.test(s)) {
+    return "配置文件或自定义规则内容格式不合法：请根据报错位置检查括号、引号与逗号；已有原配置不会被破坏，可在「导入记录」中回滚。";
+  }
+  if (/路径|目录|path|directory|not found|找不到/.test(s)) {
+    return "路径或目录不可用：请确认填写的安装目录/写入路径为有效绝对路径，且磁盘空间充足、目录未被占用。";
+  }
+  return "可先点击「复制错误详情」保存完整报错，稍后重试一次；若反复出现，可将复制的详情用于反馈排查。";
+}
+
+function formatHms(ts) {
+  const d = new Date(ts || Date.now());
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function showErrorModal(opts) {
+  try {
+    const o = typeof opts === "string" ? { message: opts } : (opts || {});
+    const message = cleanErrText(o.message || o.error || "");
+    const title = String(o.title || "运行出错");
+    const context = o.context ? String(o.context) : "";
+    const fp = `${title}|${context}|${message}`;
+    const now = Date.now();
+    if (fp === lastErrorFingerprint && now - lastErrorAt < 5000) return;
+    lastErrorFingerprint = fp;
+    lastErrorAt = now;
+
+    const logs = Array.isArray(o.logs)
+      ? o.logs.map(cleanErrText).filter(Boolean).slice(-30)
+      : (o.logs ? cleanErrText(o.logs).split("\n").filter(Boolean).slice(-30) : []);
+    const item = {
+      title,
+      context,
+      sub: o.sub || (context ? `${context} · 操作未完成` : "操作未完成，请查看下方错误原因与处理建议"),
+      message,
+      hint: o.hint !== undefined ? String(o.hint || "") : defaultErrorHint(message),
+      logs,
+      time: now,
+      actions: Array.isArray(o.actions) ? o.actions : [],
+    };
+    item.fullText = [
+      `【${item.title}】`,
+      context ? `对象：${context}` : "",
+      `时间：${formatHms(item.time)}`,
+      `错误详情：\n${item.message}`,
+      item.hint ? `处理建议：\n${item.hint}` : "",
+      item.logs.length ? `相关日志：\n${item.logs.join("\n")}` : "",
+    ].filter(Boolean).join("\n");
+
+    if (errorModalOpen && currentErrorItem) {
+      if (currentErrorItem.message === message && currentErrorItem.title === title) return;
+      if (errorQueue.some((q) => q.message === message && q.title === title)) return;
+      if (errorQueue.length < 5) errorQueue.push(item);
+      return;
+    }
+    renderErrorModalItem(item);
+  } catch (err) {
+    console.error("showErrorModal failed:", err);
+  }
+}
+
+async function copyErrorDetails(text) {
+  const legacyCopy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
+  };
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) { /* 退回传统复制方式 */ }
+  return legacyCopy();
+}
+
+function renderErrorModalItem(item) {
+  currentErrorItem = item;
+  errorModalOpen = true;
+  $("#errModalTitle").textContent = item.title;
+  $("#errModalSub").textContent = item.sub;
+  let h = '<div class="err-tag-row">';
+  if (item.context) h += `<span class="err-tag">${esc(item.context)}</span>`;
+  h += `<span class="err-tag">发生时间 ${esc(formatHms(item.time))}</span></div>`;
+  h += '<div class="err-msg-label">错误详情（可复制用于排查）</div>';
+  h += `<pre class="err-msg-box" id="errModalMsg">${esc(item.message)}</pre>`;
+  if (item.hint) h += `<div class="err-hint-box"><strong>处理建议：</strong>\n${esc(item.hint)}</div>`;
+  if (item.logs.length) {
+    h += `<details class="err-logs-details"><summary>查看相关日志（最近 ${item.logs.length} 行）</summary><pre class="err-logs-pre">${esc(item.logs.join("\n"))}</pre></details>`;
+  }
+  $("#errModalBody").innerHTML = h;
+  $("#errModalBody").scrollTop = 0;
+
+  const foot = $("#errModalFoot");
+  foot.innerHTML = '<div class="foot-left"><button type="button" class="btn" id="errCopyBtn">复制错误详情</button></div><div class="foot-right" id="errFootActions"></div>';
+  $("#errCopyBtn").addEventListener("click", async () => {
+    const ok = await copyErrorDetails(item.fullText);
+    const btn = $("#errCopyBtn");
+    if (ok) {
+      if (btn) { btn.textContent = "已复制到剪贴板"; setTimeout(() => { if (document.contains(btn)) btn.textContent = "复制错误详情"; }, 1800); }
+      toast("错误详情已复制到剪贴板");
+    } else {
+      toast("自动复制失败，请手动选中错误详情文本复制");
+    }
+  });
+  const right = $("#errFootActions");
+  for (const a of item.actions) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = a.cls || "btn";
+    b.textContent = a.label;
+    b.addEventListener("click", () => {
+      errorQueue = [];
+      closeErrorModal(false);
+      try { if (typeof a.onClick === "function") a.onClick(); } catch (e) { console.error(e); }
+    });
+    right.appendChild(b);
+  }
+  const okBtn = document.createElement("button");
+  okBtn.type = "button";
+  okBtn.className = "btn grad";
+  okBtn.id = "errOkBtn";
+  okBtn.textContent = "我知道了";
+  okBtn.addEventListener("click", () => closeErrorModal(true));
+  right.appendChild(okBtn);
+
+  $("#errorOverlay").hidden = false;
+  setTimeout(() => { try { okBtn.focus(); } catch (e) {} }, 0);
+}
+
+function closeErrorModal(advance = true) {
+  if (advance && errorQueue.length) {
+    renderErrorModalItem(errorQueue.shift());
+    return;
+  }
+  errorModalOpen = false;
+  currentErrorItem = null;
+  const ov = $("#errorOverlay");
+  if (ov) ov.hidden = true;
+}
+
+function initErrorModal() {
+  if (errorModalBound || !$("#errorOverlay")) return;
+  errorModalBound = true;
+  $("#errModalClose").addEventListener("click", () => closeErrorModal(true));
+  $("#errorOverlay").addEventListener("click", (e) => {
+    if (e.target === $("#errorOverlay")) closeErrorModal(true);
+  });
+  // 捕获阶段拦截 Escape：错误弹窗打开时绝不连带关闭底层的安装/导入弹窗（即使 busy=true）
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && errorModalOpen) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeErrorModal(true);
+    }
+  }, true);
+  window.addEventListener("error", (ev) => {
+    const msg = ev && ev.message ? ev.message : "";
+    if (!msg || /ResizeObserver loop/i.test(msg)) return;
+    const loc = ev && ev.filename ? `\n位置：${ev.filename}:${ev.lineno || 0}:${ev.colno || 0}` : "";
+    showErrorModal({ title: "运行异常", sub: "程序遇到未预期的脚本错误，已尝试隔离本次异常", message: msg + loc });
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    const r = ev && ev.reason;
+    showErrorModal({ title: "后台运行异常", sub: "一项异步操作发生未捕获错误，其余功能可继续使用", message: r && r.stack ? r.stack : r });
+    if (ev && ev.preventDefault) ev.preventDefault();
+  });
+}
+initErrorModal();
 
 /* ---------------- preview / apply ---------------- */
 
@@ -752,11 +982,21 @@ function showPreview(plans) {
       },
     ],
   });
+  const badPlans = plans.filter((p) => !p.ok);
+  if (badPlans.length) {
+    showErrorModal({
+      title: badPlans.length === plans.length ? "无法生成写入预览" : "部分应用无法生成预览",
+      context: `成功 ${okPlans.length} / 共 ${plans.length} 个`,
+      message: badPlans.map((p) => `${p.name}：${cleanErrText(p.error || "无法生成配置")}`).join("\n"),
+      hint: "常见原因：目标文件已损坏（不是合法 JSON/TOML/YAML）、自定义写入规则语法错误。损坏文件不会被强行覆盖；可取消自定义规则或修正配置文件后重试。",
+    });
+  }
 }
 
 function showResult(res, title = "导入结果") {
-  const ok = res.results.filter((r) => r.ok).length;
-  const total = res.results.length;
+  const results = Array.isArray(res.results) ? res.results : [];
+  const ok = results.filter((r) => r.ok).length;
+  const total = results.length;
   const sub =
     title === "回滚结果"
       ? "已按导入前的备份恢复"
@@ -768,7 +1008,22 @@ function showResult(res, title = "导入结果") {
     buttons.push({ label: "回滚本次导入", cls: "btn danger", onClick: () => rollback(res.tx_id) });
   }
   buttons.push({ label: "完成", cls: "primary small", onClick: closeModal });
-  openModal({ title, sub, body: res.results.map(resHtml).join(""), buttons });
+  openModal({ title, sub, body: results.map(resHtml).join(""), buttons });
+  const fails = results.filter((r) => !r.ok);
+  if (fails.length) {
+    const isRb = title === "回滚结果";
+    showErrorModal({
+      title: isRb ? "部分回滚失败" : "部分应用写入失败",
+      context: `成功 ${ok} / 共 ${total} 个`,
+      message: fails.map((r) => `${r.name}：${cleanErrText(r.message || "写入失败")}` + ((r.details || []).length ? "\n" + r.details.map(cleanErrText).join("\n") : "")).join("\n\n"),
+      hint: isRb
+        ? "部分文件未能自动恢复，可在「导入记录」中稍后重试回滚；原始备份仍保存在本机 backups 目录中。"
+        : "已成功的应用配置已写入并完成自动备份；失败的应用未覆盖残缺内容。可关闭本提示后在「导入结果」弹窗中点击「回滚本次导入」撤销本次事务，修正报错原因后重新导入。",
+      actions: !isRb && res.can_rollback && res.tx_id
+        ? [{ label: "回滚本次导入", cls: "btn danger", onClick: () => rollback(res.tx_id) }]
+        : [],
+    });
+  }
 }
 
 async function onPreview() {
@@ -782,7 +1037,12 @@ async function onPreview() {
     lastKey = key;
     showPreview(plans);
   } catch (e) {
-    toast("生成预览失败：" + e);
+    showErrorModal({
+      title: "生成配置预览失败",
+      context: `已选 ${selected.size} 个应用`,
+      message: e,
+      hint: "预览阶段尚未写入或修改任何文件。请检查接口地址、模型映射与自定义写入规则配置是否正确后重试。",
+    });
   }
   setBusy(false);
 }
@@ -795,8 +1055,13 @@ async function doApply() {
     showResult(res);
     refreshHistory();
   } catch (e) {
-    toast("写入失败：" + e);
     closeModal();
+    showErrorModal({
+      title: "写入配置失败",
+      context: `目标：${Array.from(selected).join(", ")}`,
+      message: e,
+      hint: "本次导入异常已中止。请检查目标文件是否被占用、格式是否损坏或磁盘权限是否受限；如部分文件已写入，可在左侧「导入记录」中点击最新一条记录的「回滚」恢复原状。",
+    });
   }
   setBusy(false);
 }
@@ -809,7 +1074,12 @@ async function rollback(tx) {
     await refreshHistory();
     showResult({ results: res, can_rollback: false, tx_id: "" }, "回滚结果");
   } catch (e) {
-    toast("回滚失败：" + e);
+    showErrorModal({
+      title: "回滚失败",
+      context: `导入事务 ${tx}`,
+      message: e,
+      hint: "备份文件仍保留在本机备份目录中，可稍后重试回滚，或检查目标文件是否正被其他程序锁定。",
+    });
   }
   setBusy(false);
 }
@@ -836,7 +1106,7 @@ async function openExternalSite() {
   try {
     await invoke("open_external", { url });
   } catch (e) {
-    toast("无法打开默认浏览器：" + String(e).replace(/^Error:\s*/, ""));
+    showErrorModal({ title: "无法打开默认浏览器", context: currentSiteUrl(), message: e });
   }
 }
 
@@ -1108,7 +1378,12 @@ async function saveEditorOverride() {
     });
     if (!check.ok) {
       renderEditorPreviewResult(check);
-      toast("存在写入预览错误，请先修正再保存");
+      showErrorModal({
+        title: "自定义规则校验未通过",
+        context: st.name,
+        message: check.error || "写入预览存在错误，请先修正再保存",
+        hint: "保存前已自动拦截：本次非法内容未写入任何文件，也未覆盖已保存的规则。请检查路径是否填写、JSON/TOML/YAML 语法是否正确。",
+      });
       return;
     }
     if (!settings) settings = { ...FALLBACK_SETTINGS };
@@ -1119,7 +1394,7 @@ async function saveEditorOverride() {
     closeModal();
     toast(`已保存「${st.name}」的自定义写入规则`);
   } catch (e) {
-    toast("保存失败：" + String(e).replace(/^Error:\s*/, ""));
+    showErrorModal({ title: "保存自定义写入规则失败", context: st.name, message: e });
   } finally {
     if (saveBtn && document.contains(saveBtn)) {
       saveBtn.disabled = false;
@@ -1141,7 +1416,7 @@ async function resetEditorDefault() {
     closeModal();
     toast(`已恢复「${st.name}」的内置默认适配器`);
   } catch (e) {
-    toast("恢复失败：" + String(e).replace(/^Error:\s*/, ""));
+    showErrorModal({ title: "恢复默认适配器失败", context: st.name, message: e });
   }
 }
 
@@ -1237,7 +1512,7 @@ async function openTargetEditor(id) {
         await runEditorPreview();
         toast("已按当前 Key 与设置重新载入默认模板");
       } catch (e) {
-        toast("载入模板失败：" + e);
+        showErrorModal({ title: "重新载入模板失败", context: t.name, message: e });
       } finally {
         tplBtn.disabled = false;
       }
@@ -1266,6 +1541,7 @@ async function openTargetEditor(id) {
   } catch (e) {
     const box = $("#ovFilesList");
     if (box && editorState) box.innerHTML = `<div class="ov-err-box">读取模板失败：${esc(String(e))}</div>`;
+    showErrorModal({ title: "读取默认配置模板失败", context: t.name, message: e });
   }
 }
 
@@ -1282,6 +1558,7 @@ async function refreshHistory() {
   try {
     list = await invoke("list_transactions");
   } catch (e) {
+    showErrorModal({ title: "读取导入记录失败", context: "导入记录面板", message: e });
     return;
   }
   const box = $("#history");
@@ -1317,10 +1594,17 @@ async function refreshHistory() {
 /* ---------------- boot ---------------- */
 
 async function init() {
+  initErrorModal();
   try {
     settings = await invoke("load_settings");
   } catch (e) {
     settings = null;
+    showErrorModal({
+      title: "读取本机设置失败",
+      sub: "已临时使用默认设置启动，原有配置文件未被删除",
+      message: e,
+      hint: "若 settings.json 内容损坏，可前往 %APPDATA%\\com.evanone.connect\\ 检查或备份后删除该文件再重启本工具。",
+    });
   }
   if (!settings) settings = { ...FALLBACK_SETTINGS };
   disabledModels = new Set(settings.disabled_models || []);
@@ -1333,6 +1617,7 @@ async function init() {
     if (Array.isArray(list)) providerPresets = list;
   } catch (e) {
     providerPresets = [];
+    toast("载入第三方模板列表失败：" + cleanErrText(e).split("\n")[0]);
   }
   tpSelectedPreset = settings.thirdparty_preset || "";
   renderPresetLibrary();
@@ -1342,7 +1627,7 @@ async function init() {
     targets = await invoke("detect_targets");
   } catch (e) {
     targets = [];
-    toast("检测应用失败：" + e);
+    showErrorModal({ title: "本机应用检测失败", message: e, hint: "目标应用列表暂时为空。可稍后切换到「目标应用」页重试检测，或重启本工具。" });
   }
   selected = new Set(targets.filter((t) => t.supported && t.installed).map((t) => t.id));
   renderTargets();
@@ -1623,7 +1908,7 @@ async function openExternalUrl(url) {
   try {
     await invoke("open_external", { url: u });
   } catch (e) {
-    toast("打开浏览器失败：" + String(e).replace(/^Error:\s*/, ""));
+    showErrorModal({ title: "打开外部链接失败", context: url, message: e });
   }
 }
 
@@ -1796,9 +2081,25 @@ function toolCardActionsHtml(t) {
 
 function cardRunningProgressHtml(t) {
   const r = runningTaskForCard(t);
-  if (!r) return "";
+  if (!r) {
+    const mine = toolTasks.filter((x) => taskMatchesCard(x, t) && (x.status === "error" || x.status === "done"));
+    mine.sort((a, b) => Number(b.started_at || 0) - Number(a.started_at || 0));
+    const last = mine[0];
+    if (last && last.status === "error") {
+      return `<button type="button" class="t-fail-strip" title="查看本次${toolModeVerb(last.mode)}失败原因与日志">上次${toolModeVerb(last.mode)}失败 · 点击查看原因</button>`;
+    }
+    return "";
+  }
   const pct = Math.max(1, Math.min(100, Number(r.percent || 0)));
   return `<div class="t-card-progress" data-task="${esc(r.task_id)}"><span class="t-cp-pct">${Math.round(pct)}%</span><div class="t-card-bar"><div class="t-card-bar-fill" style="width:${pct}%"></div></div><span class="t-cp-stage">${esc(r.stage || toolModeVerb(r.mode))}</span></div>`;
+}
+
+function openLastFailedTaskForCard(cardId) {
+  const t = targets.find((x) => x.id === cardId);
+  if (!t) return;
+  const mine = toolTasks.filter((x) => taskMatchesCard(x, t) && x.status === "error");
+  mine.sort((a, b) => Number(b.started_at || 0) - Number(a.started_at || 0));
+  if (mine[0]) openToolTaskModal(mine[0]);
 }
 
 function updateInlineCardProgress(snap) {
@@ -1819,7 +2120,8 @@ async function openLocalPath(targetId) {
     const dir = await invoke("open_target_location", { targetId });
     toast("已打开本地目录：" + dir);
   } catch (e) {
-    toast("打开本地路径失败：" + String(e).replace(/^Error:\s*/, ""));
+    const t = targets.find((x) => x.id === targetId);
+    showErrorModal({ title: "打开本地路径失败", context: t ? t.name : targetId, message: e });
   }
 }
 
@@ -1875,11 +2177,16 @@ async function startUninstallFlow(t) {
     };
     attachModalToTask(snap);
   } catch (e) {
-    const msg = String(e).replace(/^Error:\s*/, "");
+    const msg = cleanErrText(e);
     const box = $("#unStartErr");
     if (box) { box.hidden = false; box.textContent = "无法开始卸载：" + msg; }
     if (okBtn) { okBtn.disabled = false; okBtn.textContent = "确认卸载（保留配置）"; }
-    toast("启动卸载失败：" + msg.split("\n")[0]);
+    showErrorModal({
+      title: "无法启动卸载",
+      context: t.name,
+      message: e,
+      hint: "卸载任务未能创建，目标软件当前未被卸载、个人配置也未改动。若提示 Visual Studio 正在运行，请先完全关闭 VS 窗口后点击「确认卸载」重试。",
+    });
   }
 }
 
@@ -1894,11 +2201,70 @@ async function retryUninstallFlow(targetId) {
     };
     attachModalToTask(snap);
   } catch (e) {
-    toast("启动卸载失败：" + String(e).replace(/^Error:\s*/, "").split("\n")[0]);
+    showErrorModal({
+      title: "重试卸载失败",
+      context: (targets.find((x) => x.id === targetId) || {}).name || targetId,
+      message: e,
+      actions: [{ label: "再试一次", cls: "btn grad", onClick: () => retryUninstallFlow(targetId) }],
+    });
   }
 }
 
 /* ---------------- 安装 / 更新弹窗（单独立版本 + 后台进度） ---------------- */
+
+function openToolTaskModal(snap) {
+  if (!snap) return;
+  const cid = cardIdForTask(snap) || snap.app_id || "";
+  const t = targets.find((x) => x.id === cid);
+  const name = (t && t.name) || snap.edition_label || snap.app_id || "任务";
+  const appId = snap.app_id || (t && t.app_id) || cid;
+  const editionId = snap.edition_id || (t && t.edition_id) || "";
+  openModal({
+    title: `${name} · ${toolModeVerb(snap.mode)}任务详情`,
+    sub: `${snap.edition_label || ""} · 结果与完整日志`,
+    body: "",
+    buttons: [{ label: "关闭", cls: "btn", onClick: closeModal }],
+  });
+  $("#modal").classList.add("modal-install");
+  const stObj = {
+    targetId: cid, appId, editionId, name, logo: (t && t.logo) || "", badge: (t && t.badge) || "",
+    mode: snap.mode || "install", mirror: false, editions: [], selectedId: editionId, dir: "", edDirs: {},
+    vsInstanceId: "", loading: false, phase: "progress", taskId: snap.task_id, lastTask: snap, startError: "",
+  };
+  installModalState = stObj;
+  renderInstallModalProgress(snap);
+  // 预取该版本表单信息，确保详情页直接点「重试 / 返回修改」可用
+  invoke("inspect_tool_install", { appId, editionId: editionId || null, mirror: false }).then((res) => {
+    if (installModalState === stObj && res && Array.isArray(res.editions)) {
+      stObj.editions = res.editions;
+      for (const ed of res.editions) if (!(ed.id in stObj.edDirs)) stObj.edDirs[ed.id] = ed.default_dir || "";
+    }
+  }).catch(() => {});
+}
+
+function notifyToolTaskError(t) {
+  if (!t || t.status !== "error" || reportedTaskErrors.has(t.task_id)) return;
+  reportedTaskErrors.add(t.task_id);
+  notifiedToolTasks.add(t.task_id);
+  if (reportedTaskErrors.size > 500) {
+    const first = reportedTaskErrors.values().next().value;
+    reportedTaskErrors.delete(first);
+  }
+  const verb = toolModeVerb(t.mode);
+  const isUn = t.mode === "uninstall";
+  const nm = (targets.find((x) => x.id === cardIdForTask(t)) || {}).name || t.edition_label || t.app_id;
+  showErrorModal({
+    title: `${verb}失败 · ${nm}`,
+    context: t.edition_label && t.edition_label !== nm ? `${nm}（${t.edition_label}）` : nm,
+    sub: `${verb}任务未成功完成 · 个人配置未受影响`,
+    message: t.error || `${verb}失败，未返回具体错误信息`,
+    hint: isUn
+      ? "卸载未完成，个人配置文件与 API 配置均已保留。请先完全关闭正在运行的目标软件（Visual Studio 插件需关闭所有 VS 窗口；VS Code 插件若目录锁定请关闭 VS Code），并在 UAC 权限确认框点击「是」后重试。"
+      : "安装未完成，对应卡片不会被自动勾选。常见处理：网络/下载超时请在安装弹窗勾选「国内镜像加速」后重试；文件被占用请先关闭目标软件；权限不足请在系统 UAC 弹窗中允许。",
+    logs: Array.isArray(t.logs) ? t.logs.slice(-25) : [],
+    actions: [{ label: "查看日志详情", cls: "btn grad", onClick: () => openToolTaskModal(t) }],
+  });
+}
 
 function openRunningTaskModal(targetId) {
   const t = targets.find((x) => x.id === targetId);
@@ -1965,8 +2331,9 @@ function handleToolTasksList(list) {
         }
         refreshToolTargetsAfterTask(t);
       } else {
-        toast(`${nm} ${verb}失败，可点击卡片「查看进度」或重试查看原因`);
+        toast(`${nm} ${verb}失败`);
         renderTargets();
+        notifyToolTaskError(t);
       }
     }
   }
@@ -2045,6 +2412,13 @@ async function refreshInstallInspect(silent) {
     $("#modalFoot").innerHTML = '<button type="button" class="btn" id="imRetryInspect">重试</button><button type="button" class="btn" id="imCloseErr">关闭</button>';
     $("#imRetryInspect").addEventListener("click", () => refreshInstallInspect(false));
     $("#imCloseErr").addEventListener("click", closeModal);
+    showErrorModal({
+      title: "查询版本信息失败",
+      context: st.name,
+      message: e,
+      hint: "查询官方最新版本或本机安装信息时出错，请检查网络连接、系统代理或稍后重试。可点击下方「重试查询」重新获取。",
+      actions: [{ label: "重试查询", cls: "btn grad", onClick: () => refreshInstallInspect(false) }],
+    });
   }
 }
 
@@ -2164,7 +2538,7 @@ function renderInstallModalForm() {
         return;
       }
     } catch (e) {
-      toast(String(e));
+      showErrorModal({ title: "选择安装目录失败", context: st.name, message: e });
     }
     if (installModalState === st) browse.disabled = false;
   });
@@ -2227,8 +2601,14 @@ async function startInstallTask() {
   } catch (e) {
     if (installModalState !== st) return;
     st.loading = false;
-    st.startError = String(e).replace(/^Error:\s*/, "");
+    st.startError = cleanErrText(e);
     renderInstallModalForm();
+    showErrorModal({
+      title: `无法启动${toolModeVerb(st.mode)}任务`,
+      context: st.name,
+      message: e,
+      hint: "任务未进入执行阶段。若提示 Visual Studio 正在运行或实例不兼容，请关闭 VS 或改选 VS 2022 17.x 后重试；其他原因可调整目录或镜像后，在安装弹窗再次点击开始。",
+    });
   }
 }
 
@@ -2262,6 +2642,8 @@ function attachModalToTask(snap) {
             const cid = cardIdForTask(t);
             const nm = (targets.find((x) => x.id === cid) || {}).name || t.edition_label;
             toast(t.mode === "uninstall" ? `${nm} 卸载完成（配置已保留）` : `${nm} ${toolModeVerb(t.mode)}完成`);
+          } else if (t.status === "error") {
+            notifyToolTaskError(t);
           }
           refreshToolTargetsAfterTask(t);
         }

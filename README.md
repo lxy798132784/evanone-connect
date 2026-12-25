@@ -53,6 +53,27 @@
 - **安全卸载（参考 cc-switch）**：**只移除程序本体、插件、启动器与本工具安装记录，绝不删除用户配置目录与 API 配置**（弹窗明确列出将保留的配置路径）。MSIX 走 `Remove-AppxPackage`；MSI 走 `msiexec /x {GUID} /qn /norestart`；NSIS/Inno 补静默参数并轮询等待注册表卸载项消失；VS Code 插件调用 `code --uninstall-extension` 并仅清理属于该扩展 ID 的残留目录；VS 插件调用 `VSIXInstaller.exe /quiet /uninstall:<id>`；npm 优先用已有 Node 执行 `npm uninstall -g --prefix <目录> --ignore-scripts`，再精确清理属于该包的包目录与 shim（绝不整删共享 prefix，也不为卸载下载新 Node）；原生单文件只删对应 `.exe` 与 `.evanone-bak-*` 残留。仅当目录清空且归属本工具时才移除目录并精确清理用户 PATH 对应项（严格保护盘符根目录、Windows、Program Files、通用 `tools`/`bin` 等路径，并广播 `WM_SETTINGCHANGE`）。
 - **打开本地路径**：优先打开程序安装位置（MSIX 取系统包 `InstallLocation`、桌面版取注册表/安装记录目录、插件取扩展安装目录），没有则回退打开配置目录（不存在时自动创建），通过系统资源管理器 `explorer.exe` 打开。
 
+### 2.7 运行错误弹窗与异常反馈（v0.8.1）
+
+凡是运行操作出错，不再只依赖一闪而过的 toast 或隐藏日志，而是弹出**独立置顶的错误详情弹窗**（应用内 `#errorOverlay`，层级高于通用 `#overlay`）：
+
+- **不吞掉底层窗口**：错误弹窗叠加在安装进度、导入预览/结果或规则编辑弹窗之上。点击「关闭 / 我知道了」、点击遮罩或按 `Esc` 只关闭错误弹窗本身（`Esc` 在捕获阶段拦截，即使正处于 `busy` 状态也不会误关底层进度窗口）。
+- **弹窗内有什么**：
+  - 出错对象与发生时间标签、完整错误详情（自动去掉多余 `Error:` 前缀，并对 `sk-` 长密钥自动打码防泄露）；
+  - 按错误关键词智能匹配的**处理建议**（网络超时/代理、程序或编辑器占用锁定、权限不足/UAC、JSON/TOML/YAML 语法错误、路径无效或磁盘空间等）；
+  - 任务类错误附带**可折叠的最近相关日志（最多 30 行）**；
+  - **一键复制错误详情**（含对象、时间、详情、建议与日志，剪贴板不可用时自动回退兼容复制）与场景操作按钮（如「查看日志详情」「重试查询」「再试一次」「回滚本次导入」「我知道了」）。
+- **覆盖哪些运行错误**：
+  - **安装 / 更新 / 卸载**：查询版本或安装信息失败、创建任务失败（含 VS 实例不兼容、`devenv.exe` 运行中等）、执行阶段失败（网络超时、下载校验失败、权限被拒、卸载器异常等）；即使用户中途关闭了进度弹窗，**后台任务失败**也会被 2.5s 全局任务轮询捕获并弹出错误弹窗，点「查看日志详情」可直接打开该任务的结果与完整日志进行重试。失败任务的对应卡片下方还会显示「上次安装/更新/卸载失败 · 点击查看原因」入口（后续新任务成功后自动消失）。
+  - **导入配置与回滚**：生成预览异常、目标文件损坏或自定义计划校验失败（`plan.ok = false`）、写入抛错中止、**部分应用写入失败 / 部分回滚失败**（结果弹窗照常展示各应用状态，上方错误弹窗列出失败应用与原因并提供「回滚本次导入」按钮）。
+  - **连接与模型**：账号登录失败、手动点击「获取模型列表 / 拉取模型列表」失败。
+  - **自定义写入规则**：点击「保存并启用自定义」时语法/路径校验未通过、保存失败、恢复默认适配器失败、载入/重载模板失败（编辑器内实时打字预览的语法提示仍保持内联红框，不边打字边弹窗）。
+  - **本机与系统操作**：打开本地路径失败、选择安装目录失败、打开外部浏览器链接失败、启动读取设置失败（降级使用默认设置并明确告知）、本机应用检测失败、读取导入记录失败。
+  - **程序级未预期异常**：全局 `error` 与 `unhandledrejection` 监听捕获前端未处理的脚本错误或异步 Promise 异常并弹窗提示（忽略浏览器常见的 `ResizeObserver loop` 噪声）。
+- **队列与防轰炸去重**：相同「标题 + 出错对象 + 错误内容」在 **5 秒内自动去重**；当错误弹窗已打开时又有新的不同错误发生，会进入队列（最多 5 条）依次展示，不会互相覆盖丢失。
+- **防打扰例外（仅 toast / 内联提示，不频繁弹模态框）**：输入 Key 过程中 1.5s 防抖触发的**自动拉取模型**失败（仅 toast，手动点按钮必弹窗）；后台自动保存设置失败（在连续失败期间只弹一次提示不会持久化，成功保存后重置标记，不会每次敲字都弹）；第三方模板预设列表加载失败（仅 toast）；单次任务状态轮询网络抖动（下一轮自动恢复）。
+- **出错时的数据安全承诺**：卸载失败不会删除个人配置；导入写入异常会中止后续覆盖并保留自动备份与事务记录，可通过错误弹窗或「导入记录」一键回滚；`codebuddy_vs` 等纯账号版本仍保持零写入。
+
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
 本机共 **36 张独立版本卡片**（覆盖 20 个产品的 36 个独立版本形态）：
@@ -104,7 +125,8 @@
 - **合并而非覆盖**：只改自己负责的键；Claude 桌面版只增改自己的 `configLibrary` 条目与 `appliedId`，不动别的条目。
 - **损坏即跳过**：目标文件不是合法 JSON / TOML / SQLite 时返回错误、不写任何内容。
 - **原子写入 + 事务回滚**：临时文件 + rename；每次导入记录在 `%APPDATA%\com.evanone.connect\transactions\<tx>.json`，备份在 `backups\<tx>\`；回滚恢复原文件、删除本次新建的文件、按 SQL undo 撤销 CC Switch 增改。
-- **Key 只在本机**：不上传、不写日志；账号密码不落盘；Access Token 仅存内存。
+- **Key 只在本机**：不上传、不写日志；账号密码不落盘；Access Token 仅存内存；错误弹窗展示与复制详情前会对 `sk-` 长密钥二次打码。
+- **出错必见且不误伤**：安装/卸载/导入/登录等运行错误弹出置顶详情窗，关闭错误窗不影响底层进度弹窗；卸载失败不动个人配置，写入失败支持一键回滚（详见 2.7）。
 - **数据目录兜底**：优先 `app_data_dir`（`%APPDATA%\com.evanone.connect`），不可写时依次退到 `%LOCALAPPDATA%\com.evanone.connect`、`~/.evanone-connect`、临时目录；设置保存失败会在界面提示一次，不再静默。
 
 ## 目录结构
@@ -112,7 +134,7 @@
 ```
 evanone-connect/
 ├─ ui/                     前端（原生 HTML/CSS/JS，withGlobalTauri 调后端）
-│  ├─ index.html  style.css  app.js
+│  ├─ index.html  style.css  app.js（含独立置顶运行错误弹窗 #errorOverlay、任务后台失败监听与卡片失败快捷入口）
 │  ├─ assets/symbol.svg  fonts/SpaceGrotesk.ttf
 ├─ src-tauri/
 │  ├─ tauri.conf.json      窗口与打包配置（NSIS + WebView2 引导器）
@@ -144,7 +166,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.0_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.0_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.1_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.1_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

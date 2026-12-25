@@ -361,6 +361,10 @@ function mockMerge(t, p) { const o = Object.assign({}, t); for (const k of Objec
 function maskKey(s, key) { return key && key.length > 10 ? s.split(key).join(key.slice(0,4) + "••••" + key.slice(-4)) : s; }
 function mockBuildPlans(targetIds, st) {
   return targetIds.map(id => {
+    if ((window.__mockPlanErrorIds || []).includes(id)) {
+      const t = MOCK_TARGETS.find(x => x.id === id) || { name: id };
+      return { id, name: t.name, ok: false, error: "目标配置文件不是合法 JSON（模拟第 12 行逗号错误），已拒绝写入保护原文件", files: [], warnings: [], hint: "" };
+    }
     if (id === "codebuddy_vs") {
       return { id, name: "CodeBuddy Visual Studio 插件", ok: true, error: null, files: [],
         warnings: ["能力差异：CodeBuddy Visual Studio 插件仅支持腾讯云官方账号登录，不支持第三方 API Key / Base URL，本次已安全跳过配置写入（0 个文件被修改）。"],
@@ -381,6 +385,12 @@ function mockBuildPlans(targetIds, st) {
 }
 
 window.__TAURI__ = { core: { invoke: async (cmd, args) => {
+  if (window.__mockFailCmds && window.__mockFailCmds[cmd]) {
+    const spec = window.__mockFailCmds[cmd];
+    const msg = (spec && typeof spec === "object") ? spec.message : String(spec);
+    if (spec && typeof spec === "object" && spec.once) delete window.__mockFailCmds[cmd];
+    throw new Error(msg);
+  }
   if (cmd === "load_settings") return JSON.parse(JSON.stringify(MOCK_SETTINGS_LIVE));
   if (cmd === "save_settings") { MOCK_SETTINGS_LIVE = JSON.parse(JSON.stringify(args.settings)); return null; }
   if (cmd === "list_provider_presets") return JSON.parse(JSON.stringify(MOCK_PRESETS));
@@ -488,7 +498,10 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
   }
   if (cmd === "preview_import") return mockBuildPlans(args.targets, args.settings);
   if (cmd === "apply_import") return { tx_id: "1790000000000-abc123", can_rollback: true,
-    results: mockBuildPlans(args.targets, args.settings).map(p => ({ id: p.id, name: p.name, ok: true, message: p.files.length ? ("已写入 " + p.files.length + " 处配置。") : "未写入任何配置文件（仅支持官方账号登录，详见说明）", details: (p.warnings || []).concat(p.hint ? [p.hint] : []) })) };
+    results: mockBuildPlans(args.targets, args.settings).map((p, idx) => {
+      if (window.__mockApplyPartialFail && idx === 0) return { id: p.id, name: p.name, ok: false, message: "模拟写入被拒绝：Access is denied (os error 5)", details: ["文件仍被占用或未授权，已自动回滚该文件"] };
+      return { id: p.id, name: p.name, ok: true, message: p.files.length ? ("已写入 " + p.files.length + " 处配置。") : "未写入任何配置文件（仅支持官方账号登录，详见说明）", details: (p.warnings || []).concat(p.hint ? [p.hint] : []) };
+    }) };
   if (cmd === "rollback_transaction") return [{ id: "claude_code", name: "Claude Code CLI", ok: true, message: "已恢复到导入前的状态。", details: [] }];
   if (cmd === "list_transactions") return MOCK_TX;
   return null;

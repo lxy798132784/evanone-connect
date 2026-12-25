@@ -473,7 +473,7 @@ def main():
             ok("卸载完成" in un_done["status"] and un_done["doneBtn"] and not un_done["importBtn"] and un_done["cardInst"] is False and not un_done["selHas"] and un_done["installEnabled"], f"uninstall completion: {un_done}")
             p.ev("closeModal()")
 
-            # 卸载失败 -> 重试成功
+            # 卸载失败 -> 弹出错误弹窗（叠加在进度弹窗上，不吞底层） -> 关闭错误弹窗后重试成功
             evj(p, """(function(){
                 window.__mockFailNext = true;
                 openUninstallModal('gemini_cli');
@@ -481,13 +481,189 @@ def main():
                 return true;
             })()""")
             time.sleep(6.0)
-            un_err = evj(p, "({ retry: !!document.getElementById('imRetryUnBtn'), stillInst: targets.find(t=>t.id==='gemini_cli').installed })")
+            un_err = evj(p, """({
+                retry: !!document.getElementById('imRetryUnBtn'),
+                stillInst: targets.find(t=>t.id==='gemini_cli').installed,
+                errOpen: !document.getElementById('errorOverlay').hidden,
+                baseOpen: !document.getElementById('overlay').hidden,
+                errTitle: document.getElementById('errModalTitle').textContent,
+                errMsg: document.getElementById('errModalMsg').textContent,
+                logsDetail: !!document.querySelector('.err-logs-details'),
+                failStrip: !!document.querySelector('#targets .target[data-id="gemini_cli"] .t-fail-strip')
+            })""")
+            print("uninstall error modal:", un_err)
             ok(un_err["retry"] and un_err["stillInst"], f"uninstall error retry button missing: {un_err}")
+            ok(un_err["errOpen"] and un_err["baseOpen"] and "卸载失败" in un_err["errTitle"] and "network timeout" in un_err["errMsg"] and un_err["logsDetail"] and un_err["failStrip"], f"uninstall error popup/stack mismatch: {un_err}")
+            check_contrast(p, "err modal dark", {"title": "#errModalTitle", "msg": "#errModalMsg", "hint": ".err-hint-box"}, failures)
+            shot(p, "shot-error-modal-dark.png")
+
+            # 复制详情按钮反馈
+            evj(p, "document.getElementById('errCopyBtn').click(); true")
+            time.sleep(0.4)
+            copy_state = evj(p, "({ label: document.getElementById('errCopyBtn').textContent, toast: document.getElementById('toast').textContent })")
+            ok("已复制" in copy_state["label"] or "复制" in copy_state["toast"], f"copy feedback failed: {copy_state}")
+
+            # Escape 只关闭错误弹窗，不连带关闭底层卸载进度弹窗
+            p.ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+            time.sleep(0.2)
+            after_esc = evj(p, "({ errOpen: !document.getElementById('errorOverlay').hidden, baseOpen: !document.getElementById('overlay').hidden, retry: !!document.getElementById('imRetryUnBtn') })")
+            ok(not after_esc["errOpen"] and after_esc["baseOpen"] and after_esc["retry"], f"escape propagation wrong: {after_esc}")
+
             p.ev("document.getElementById('imRetryUnBtn').click()")
             time.sleep(6.0)
-            un_ret = evj(p, "({ done: (document.getElementById('imProgStatus')||{}).textContent || '', inst: targets.find(t=>t.id==='gemini_cli').installed })")
-            ok("卸载完成" in un_ret["done"] and not un_ret["inst"], f"uninstall retry failed: {un_ret}")
+            un_ret = evj(p, "({ done: (document.getElementById('imProgStatus')||{}).textContent || '', inst: targets.find(t=>t.id==='gemini_cli').installed, errClosed: document.getElementById('errorOverlay').hidden })")
+            ok("卸载完成" in un_ret["done"] and not un_ret["inst"] and un_ret["errClosed"], f"uninstall retry failed: {un_ret}")
             p.ev("closeModal()")
+
+            # ============ 3b) 运行错误弹窗专项（多场景、队列去重、后台失败、部分失败、窄屏与浅色） ============
+            # 1) 打开本地路径失败 + 弹窗队列依次展示
+            open_path_err = evj(p, """(async function(){
+                window.__mockFailCmds = { open_target_location: '指定路径不存在：E:\\\\no-such-dir\\\\demo-1001' };
+                await openLocalPath('qoder');
+                showErrorModal({ title: '第二条排队错误', message: 'queued-second-error-msg' });
+                const firstTitle = document.getElementById('errModalTitle').textContent;
+                const firstMsg = document.getElementById('errModalMsg').textContent;
+                document.getElementById('errOkBtn').click();
+                const secondMsg = document.getElementById('errModalMsg').textContent;
+                const stillOpen = !document.getElementById('errorOverlay').hidden;
+                document.getElementById('errOkBtn').click();
+                const closed = document.getElementById('errorOverlay').hidden;
+                window.__mockFailCmds = {};
+                return { firstTitle, firstMsg, secondMsg, stillOpen, closed };
+            })()""")
+            ok(open_path_err["firstTitle"] == "打开本地路径失败" and "no-such-dir" in open_path_err["firstMsg"] and open_path_err["secondMsg"] == "queued-second-error-msg" and open_path_err["stillOpen"] and open_path_err["closed"], f"open path / error queue mismatch: {open_path_err}")
+
+            # 2) 相同错误 5 秒内去重 + Key 脱敏
+            dedupe = evj(p, """(function(){
+                showErrorModal({ title: 'Key 脱敏测试', message: 'auth failed with sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890 token' });
+                const shown = !document.getElementById('errorOverlay').hidden;
+                const txt = document.getElementById('errModalMsg').textContent;
+                document.getElementById('errOkBtn').click();
+                showErrorModal({ title: 'Key 脱敏测试', message: 'auth failed with sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890 token' });
+                const dedupedClosed = document.getElementById('errorOverlay').hidden;
+                return { shown, txt, dedupedClosed };
+            })()""")
+            ok(dedupe["shown"] and "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890" not in dedupe["txt"] and "••••••" in dedupe["txt"] and dedupe["dedupedClosed"], f"dedupe/mask failed: {dedupe}")
+
+            # 3) 登录失败弹窗
+            login_err = evj(p, """(async function(){
+                window.__mockFailCmds = { site_login: '用户名或密码错误（模拟 code 1003）' };
+                setMode('account');
+                document.getElementById('accUser').value = 'tester';
+                document.getElementById('accPass').value = 'wrong-pass-1';
+                await doLogin();
+                const r = { open: !document.getElementById('errorOverlay').hidden, title: document.getElementById('errModalTitle').textContent, msg: document.getElementById('errModalMsg').textContent, note: document.getElementById('accNote').textContent };
+                closeModal();
+                window.__mockFailCmds = {};
+                document.getElementById('accPass').value = '';
+                return r;
+            })()""")
+            ok(login_err["open"] and login_err["title"] == "账号登录失败" and "用户名或密码错误" in login_err["msg"] and "wrong-pass-1" not in login_err["note"], f"login error popup: {login_err}")
+
+            # 4) 手动拉取模型失败弹窗；输入防抖的自动拉取失败仅提示不弹窗（避免打扰）
+            fetch_err = evj(p, """(async function(){
+                setMode('manual');
+                const keyEl = document.getElementById('key');
+                keyEl.value = 'sk-manual-test-key-00001234abcd';
+                keyEl.dispatchEvent(new Event('input', { bubbles: true }));
+                window.__mockFailCmds = { fetch_models: 'HTTP 401 Unauthorized: invalid api key' };
+                await fetchModels(false);
+                const manualPop = !document.getElementById('errorOverlay').hidden;
+                const title = document.getElementById('errModalTitle').textContent;
+                closeModal();
+                await fetchModels(true);
+                const autoPop = !document.getElementById('errorOverlay').hidden;
+                window.__mockFailCmds = {};
+                return { manualPop, title, autoPop };
+            })()""")
+            ok(fetch_err["manualPop"] and fetch_err["title"] == "获取模型列表失败" and not fetch_err["autoPop"], f"fetch models popup policy mismatch: {fetch_err}")
+
+            # 5) 全局未捕获 Promise 异常弹窗
+            unhandled = evj(p, """(async function(){
+                window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', { promise: Promise.resolve(), reason: new Error('simulated-unhandled-promise-boom-7788') }));
+                await new Promise(r => setTimeout(r, 80));
+                const r = { open: !document.getElementById('errorOverlay').hidden, title: document.getElementById('errModalTitle').textContent, msg: document.getElementById('errModalMsg').textContent };
+                closeModal();
+                return r;
+            })()""")
+            ok(unhandled["open"] and unhandled["title"] == "后台运行异常" and "simulated-unhandled-promise-boom-7788" in unhandled["msg"], f"unhandledrejection popup: {unhandled}")
+
+            # 6) 部分写入失败：底层「导入结果」弹窗保留，上层错误弹窗带「回滚本次导入」动作
+            partial = evj(p, """(async function(){
+                setMode('manual');
+                const keyEl = document.getElementById('key');
+                keyEl.value = 'sk-manual-test-key-00001234abcd';
+                keyEl.dispatchEvent(new Event('input', { bubbles: true }));
+                selected = new Set(['claude_code', 'codex']);
+                window.__mockApplyPartialFail = true;
+                await onPreview();
+                const previewOpened = !document.getElementById('overlay').hidden;
+                await doApply();
+                const baseOpen = !document.getElementById('overlay').hidden;
+                const baseTitle = document.getElementById('modalTitle').textContent;
+                const errOpen = !document.getElementById('errorOverlay').hidden;
+                const errTitle = document.getElementById('errModalTitle').textContent;
+                const rbBtn = Array.from(document.querySelectorAll('#errFootActions button')).find(b => b.textContent.includes('回滚本次导入'));
+                window.__mockApplyPartialFail = false;
+                closeModal();
+                renderTargets();
+                return { previewOpened, baseOpen, baseTitle, errOpen, errTitle, hasRb: !!rbBtn };
+            })()""")
+            ok(partial["previewOpened"] and partial["baseOpen"] and partial["baseTitle"] == "导入结果" and partial["errOpen"] and partial["errTitle"] == "部分应用写入失败" and partial["hasRb"], f"partial apply error popup: {partial}")
+
+            # 7) 后台任务失败（用户已关闭进度窗口）：全局轮询弹错误弹窗，点击「查看日志详情」打开完整日志与重试入口
+            bg_fail_start = evj(p, """(function(){
+                closeModal();
+                window.__mockSetCardInstalled('qoder', true);
+                renderTargets();
+                window.__mockFailNext = true;
+                openUninstallModal('qoder');
+                document.querySelector('#modalFoot .btn.danger').click();
+                return true;
+            })()""")
+            time.sleep(1.2)
+            p.ev("closeModal()")
+            deadline = time.time() + 22.0
+            bg_err = {}
+            while time.time() < deadline:
+                bg_err = evj(p, """({
+                    errOpen: !document.getElementById('errorOverlay').hidden,
+                    baseClosed: document.getElementById('overlay').hidden,
+                    title: document.getElementById('errModalTitle').textContent,
+                    detailBtn: Array.from(document.querySelectorAll('#errFootActions button')).some(b => b.textContent.includes('查看日志详情'))
+                })""")
+                if bg_err["errOpen"] and bg_err["detailBtn"]:
+                    break
+                time.sleep(0.5)
+            print("background task error popup:", bg_err)
+            ok(bg_err["errOpen"] and bg_err["baseClosed"] and "卸载失败" in bg_err["title"] and bg_err["detailBtn"], f"background failure popup mismatch: {bg_err}")
+            p.ev("Array.from(document.querySelectorAll('#errFootActions button')).find(b => b.textContent.includes('查看日志详情')).click()")
+            time.sleep(0.8)
+            bg_detail = evj(p, """({
+                baseOpen: !document.getElementById('overlay').hidden,
+                errClosed: document.getElementById('errorOverlay').hidden,
+                logs: (document.getElementById('imLogs')||{}).textContent || '',
+                retryBtn: !!document.getElementById('imRetryUnBtn')
+            })""")
+            ok(bg_detail["baseOpen"] and bg_detail["errClosed"] and "curl" in bg_detail["logs"] and bg_detail["retryBtn"], f"task detail from error popup mismatch: {bg_detail}")
+            p.ev("closeModal(); window.__mockTasks.length = 0; toolTasks = []; window.__mockSetCardInstalled('qoder', true); renderTargets();")
+
+            # 8) 浅色主题截图、对比度与 640px 窄屏无横向溢出
+            p.ev("document.documentElement.setAttribute('data-theme', 'light')")
+            p.ev("showErrorModal({ title: '安装失败 · CodeBuddy CLI', context: 'CodeBuddy CLI（CLI · 原生）', message: '下载安装包失败：连接服务器超时（timeout after 30000ms）。', hint: '网络请求未成功：请检查网络连接与系统代理设置；也可勾选国内镜像加速后重试。', logs: ['[stage] resolving download url', 'GET https://example.com/pkg.zip -> timeout', '✘ 安装失败'] })")
+            time.sleep(0.3)
+            check_contrast(p, "err modal light", {"title": "#errModalTitle", "msg": "#errModalMsg", "hint": ".err-hint-box"}, failures)
+            shot(p, "shot-error-modal-light.png")
+            p.cmd("Emulation.setDeviceMetricsOverride", {"width": 640, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+            time.sleep(0.2)
+            narrow_err = evj(p, """(function(){
+                const m = document.getElementById('errorModal');
+                const r = m.getBoundingClientRect();
+                return { left: r.left, right: r.right, bottom: r.bottom, iw: window.innerWidth, ih: window.innerHeight, sw: m.scrollWidth, cw: m.clientWidth };
+            })()""")
+            ok(narrow_err["left"] >= -1 and narrow_err["right"] <= narrow_err["iw"] + 1 and narrow_err["bottom"] <= narrow_err["ih"] + 1 and narrow_err["sw"] <= narrow_err["cw"] + 1, f"error modal narrow overflow: {narrow_err}")
+            p.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": 820, "deviceScaleFactor": 1, "mobile": False})
+            p.ev("closeModal(); document.documentElement.setAttribute('data-theme', 'dark')")
 
             # ============ 4) 第三方站点模板与手动 Key 自定义地址 ============
             navigate(p, "preview-thirdparty.html", "dark")

@@ -139,9 +139,17 @@ def main():
             })()"""))
             time.sleep(0.8)
             still_open = p.ev("!document.getElementById('overlay').hidden")
-            print("invalid json blocked:", bad_res, "stillOpen:", still_open)
+            err_pop = json.loads(p.ev("""(function(){
+                const open = !document.getElementById('errorOverlay').hidden;
+                const title = document.getElementById('errModalTitle').textContent;
+                if (open) document.getElementById('errOkBtn').click();
+                return JSON.stringify({ open, title });
+            })()"""))
+            print("invalid json blocked:", bad_res, "stillOpen:", still_open, "errPop:", err_pop)
             if not (bad_res["errShown"] and still_open):
                 failures.append("invalid JSON was not blocked or error not shown")
+            if not (err_pop["open"] and err_pop["title"] == "自定义规则校验未通过"):
+                failures.append(f"invalid JSON save did not show error modal: {err_pop}")
 
             # 5) 改回合法 JSON 保存 -> 卡片出现自定义徽标 -> 再打开载入保存值 -> 恢复默认
             p.ev("""(function(){
