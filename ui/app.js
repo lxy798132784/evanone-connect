@@ -48,6 +48,9 @@ let installModalState = null;
 let installPollTimer = null;
 let toolTasks = [];
 const launchBusy = new Set();
+const targetVersions = new Map();
+let verProbeLoading = false;
+let verProbeLastAt = 0;
 const notifiedToolTasks = new Set();
 const knownToolTaskStatus = new Map();
 
@@ -73,6 +76,7 @@ function switchView(name) {
   $("#viewTitle").textContent = meta.title;
   $("#viewSub").textContent = meta.sub;
   if (name === "connect") setMode(mode, true);
+  if (name === "targets" && Date.now() - verProbeLastAt > 5 * 60 * 1000) refreshTargetVersions(false);
   const nextBtn = $("#nextStepBtn");
   if (nextBtn) {
     nextBtn.hidden = !meta.next;
@@ -563,6 +567,7 @@ function renderTargets() {
         `<div class="t-row"><span class="t-name"></span>${hasOv ? '<span class="ov-pill" title="已启用自定义写入规则">自定义</span>' : ""}</div>` +
         `<div class="t-status ${t.installed ? "inst" : ""}"><span class="dot"></span>${isKeylessTarget(t) ? (t.installed ? "已安装 · 登录账号使用" : "未安装 · 仅官方账号") : (t.installed ? "已安装" : "未安装 · 可预配置")}</div>` +
         `<div class="t-surfaces">${surfs}</div>` +
+        `<div class="t-ver-row">${cardVersionInnerHtml(t)}</div>` +
         runCardActionsHtml(t) +
         `<div class="t-actions">${toolCardActionsHtml(t)}</div>` +
         cardRunningProgressHtml(t) +
@@ -627,9 +632,7 @@ function renderTargets() {
   if (tfAll) tfAll.textContent = supported.length;
   if (tfInst) tfInst.textContent = installed;
   if (tfSel) tfSel.textContent = selected.size;
-  $("#detectInfo").textContent = installed
-    ? `共 ${supported.length} 个独立版本 · 本机检测到 ${installed} 个已安装版本（按厂商 / 开源组分组）`
-    : `共 ${supported.length} 个独立版本 · 本机未检测到已安装应用，仍可预配置或直接点「安装」`;
+  updateDetectInfoText();
 
   applyTargetFilter();
   updateActionState();
@@ -1637,6 +1640,7 @@ async function init() {
   }
   selected = new Set(targets.filter((t) => t.supported && t.installed).map((t) => t.id));
   renderTargets();
+  refreshTargetVersions(false);
 
   try {
     const info = await invoke("app_info");
@@ -1706,6 +1710,7 @@ async function init() {
     targetGroupFilter = groupSel.value || "all";
     applyTargetFilter();
   });
+  $("#refreshVersions").addEventListener("click", () => { refreshTargetVersions(true); });
   $("#selectInstalled").addEventListener("click", () => {
     let skipped = 0;
     for (const t of targets) {
@@ -2050,6 +2055,111 @@ function cardIdForTask(snap) {
   return t ? t.id : "";
 }
 
+function fmtVerLabel(v) {
+  const t = String(v || "").trim();
+  if (!t) return "";
+  return /^\d/.test(t) ? "v" + t : t;
+}
+
+function cardVersionInnerHtml(t) {
+  if (!t || !t.installed) return "";
+  const v = targetVersions.get(t.id);
+  const parts = [];
+  if (v && v.local_version) {
+    parts.push(`<span class="t-ver-cur" title="当前已安装版本">${esc(fmtVerLabel(v.local_version))}</span>`);
+  }
+  if (v && v.update_available && v.latest_version) {
+    parts.push(`<span class="t-ver-new" title="发现官方新版本，点击「更新」升级">有新版本 ${esc(fmtVerLabel(v.latest_version))}</span>`);
+  } else if (v && v.local_version && v.latest_checked) {
+    return `<span class="t-ver-cur" title="当前已安装版本（官方最新 ${esc(fmtVerLabel(v.latest_version) || v.local_version)}）">${esc(fmtVerLabel(v.local_version))}</span>`;
+  }
+  if (parts.length) return parts.join("");
+  if (verProbeLoading) return '<span class="t-ver-dim">版本查询中…</span>';
+  return '<span class="t-ver-dim">版本号暂未获取</span>';
+}
+
+function updateDetectInfoText() {
+  const el = $("#detectInfo");
+  if (!el) return;
+  const supported = targets.filter((x) => x.supported);
+  const installed = supported.filter((x) => x.installed).length;
+  const updCount = supported.filter((x) => x.installed && (targetVersions.get(x.id) || {}).update_available).length;
+  const base = installed
+    ? `共 ${supported.length} 个独立版本 · 本机已安装 ${installed} 个版本`
+    : `共 ${supported.length} 个独立版本 · 本机未检测到已安装应用`;
+  const updTxt = updCount > 0 ? ` · ${updCount} 个有新版本可更新` : "";
+  el.textContent = base + updTxt + (installed ? "（点「刷新版本」可重查官方最新版）" : "");
+}
+
+function applyTargetVersions(list) {
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    if (!item || !item.id) continue;
+    targetVersions.set(item.id, item);
+    const t = targets.find((x) => x.id === item.id);
+    if (!t) continue;
+    const card = document.querySelector(`#targets .target[data-id="${item.id}"]`);
+    if (!card) continue;
+    const vr = card.querySelector(".t-ver-row");
+    if (vr) vr.innerHTML = cardVersionInnerHtml(t);
+    const ub = card.querySelector(".t-update");
+    if (ub && t.installed && !ub.disabled) {
+      const hasNew = !!(item.update_available && item.latest_version);
+      ub.classList.toggle("has-new", hasNew);
+      ub.title = hasNew
+        ? `有新版本 ${fmtVerLabel(item.latest_version)}（当前 ${item.local_version ? fmtVerLabel(item.local_version) : "版本未知"}），点击无感更新`
+        : "无感更新此独立版本到官方最新版";
+    }
+  }
+  updateDetectInfoText();
+}
+
+async function refreshTargetVersions(manual) {
+  if (verProbeLoading) return;
+  verProbeLoading = true;
+  const btn = $("#refreshVersions");
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add("loading");
+    btn.textContent = "查询中…";
+  }
+  // 让尚未有版本号的已安装卡进入「查询中」提示，已有版本保持显示不闪烁
+  for (const t of targets.filter((x) => x.installed && !targetVersions.has(x.id))) {
+    const vr = document.querySelector(`#targets .target[data-id="${t.id}"] .t-ver-row`);
+    if (vr) vr.innerHTML = cardVersionInnerHtml(t);
+  }
+  try {
+    const list = await invoke("probe_target_versions", { forceLatest: !!manual });
+    verProbeLastAt = Date.now();
+    applyTargetVersions(list || []);
+    if (manual) {
+      const ups = (list || []).filter((x) => x && x.installed && x.update_available).length;
+      toast(ups > 0 ? `版本检查完成：${ups} 个已安装应用有新版本可更新` : "版本检查完成：已安装应用均为最新版本");
+    }
+  } catch (e) {
+    for (const t of targets.filter((x) => x.installed && !targetVersions.has(x.id))) {
+      const vr = document.querySelector(`#targets .target[data-id="${t.id}"] .t-ver-row`);
+      if (vr) vr.innerHTML = '<span class="t-ver-dim">版本号暂未获取</span>';
+    }
+    if (manual) {
+      showErrorModal({
+        title: "检查新版本失败",
+        context: "刷新应用版本",
+        message: e,
+        hint: "查询官方最新版本需要访问网络（GitHub / npm / 扩展市场等）。请检查网络连接与系统代理后点击「重试」；已探测到的本机版本不受影响。",
+        actions: [{ label: "重试检查", cls: "btn grad", onClick: () => refreshTargetVersions(true) }],
+      });
+    }
+  } finally {
+    verProbeLoading = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove("loading");
+      btn.textContent = "刷新版本";
+    }
+  }
+}
+
 function toolModeVerb(m) {
   return m === "uninstall" ? "卸载" : m === "update" ? "更新" : "安装";
 }
@@ -2078,7 +2188,12 @@ function toolCardActionsHtml(t) {
     h += actBtnHtml("t-open-path", "打开本地路径", true, true, "安装后可打开本地目录");
   } else {
     h += actBtnHtml("t-install", "安装", false, false, "已安装");
-    h += actBtnHtml("t-update", "更新", true, false, "无感更新此独立版本到官方最新版");
+    const tv = targetVersions.get(t.id);
+    const hasNew = !!(tv && tv.update_available && tv.latest_version);
+    const upTip = hasNew
+      ? `有新版本 ${fmtVerLabel(tv.latest_version)}（当前 ${tv.local_version ? fmtVerLabel(tv.local_version) : "版本未知"}），点击无感更新`
+      : "无感更新此独立版本到官方最新版";
+    h += actBtnHtml(hasNew ? "t-update has-new" : "t-update", "更新", true, false, upTip);
     h += actBtnHtml("t-uninstall", "卸载", true, false, "卸载程序本体（保留个人配置与历史）");
     h += actBtnHtml("t-open-path", "打开本地路径", true, false, "在资源管理器中打开安装目录或配置目录");
   }
@@ -2417,6 +2532,7 @@ async function refreshToolTargetsAfterTask(snap) {
         else if (!isKeylessTarget(t)) selected.add(t.id);
       }
       renderTargets();
+      refreshTargetVersions(false);
     }
   } catch (e) { /* 忽略重新探测失败 */ }
 }

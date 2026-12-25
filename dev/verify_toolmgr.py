@@ -481,6 +481,103 @@ def main():
             shot(p, "shot-restart-confirm-dark.png")
             evj(p, "closeModal(); window.__mockSetCardInstalled('codex_desktop', false); window.__mockSetCardInstalled('codebuddy_vs', false); document.getElementById('targetSearch').value = ''; applyTargetFilter(); renderTargets();")
 
+            # 已安装卡片版本号与新版本展示（参考 CC Switch：当前版本号 + 「有新版本 x.y.z」）
+            vr = evj(p, """(async function(){
+                window.__mockSetCardInstalled('codex_desktop', true);
+                window.__mockSetCardInstalled('workbuddy', true);
+                window.__mockSetCardInstalled('claude_desktop', true);
+                window.__mockSetCardInstalled('codebuddy_vs', true);
+                window.__mockSetCardInstalled('codebuddy_vscode', true);
+                renderTargets();
+                await refreshTargetVersions(false);
+                const q = id => {
+                    const c = document.querySelector(`#targets .target[data-id="${id}"]`);
+                    const cur = c.querySelector('.t-ver-cur');
+                    const nw = c.querySelector('.t-ver-new');
+                    const ub = c.querySelector('.t-update');
+                    return {
+                        cur: cur ? cur.textContent.trim() : null,
+                        nw: nw ? nw.textContent.trim() : null,
+                        updBtnHasNew: ub ? ub.classList.contains('has-new') : false,
+                        ubTitle: ub ? ub.title : '',
+                    };
+                };
+                const codex = q('codex_desktop');
+                const wb = q('workbuddy');
+                const claude = q('claude_desktop');
+                const cbVs = q('codebuddy_vs');
+                const unInst = q('dsh_desktop');
+                // 卡片宽度不溢出
+                const cEl = document.querySelector('#targets .target[data-id="codex_desktop"]');
+                const rowEl = cEl.querySelector('.t-ver-row');
+                const noOverflow = rowEl.scrollWidth <= rowEl.clientWidth + 1;
+                // 未安装卡不显示版本行高度
+                const unCard = document.querySelector('#targets .target[data-id="dsh_desktop"]');
+                const unRowH = unCard.querySelector('.t-ver-row').getBoundingClientRect().height;
+                const infoText = document.getElementById('detectInfo').textContent;
+
+                // 手动点击刷新版本按钮：强刷并提示
+                await refreshTargetVersions(true);
+                const forceArgs = window.__lastVersionProbeArgs;
+                const btnRestored = !document.getElementById('refreshVersions').disabled && document.getElementById('refreshVersions').textContent === '刷新版本';
+
+                // 手动刷新失败弹错误弹窗
+                window.__mockFailCmds = { probe_target_versions: { message: '网络请求超时 sk-abcdef1234567890abcdef1234567890', once: true } };
+                document.getElementById('refreshVersions').click();
+                for (let i = 0; i < 40 && document.getElementById('errorOverlay').hidden; i++) await new Promise(r => setTimeout(r, 50));
+                const errOpen = !document.getElementById('errorOverlay').hidden;
+                const errTitle = document.getElementById('errModalTitle').textContent;
+                const errText = document.getElementById('errModalBody').textContent;
+                closeErrorModal();
+
+                // 自动后台刷新失败静默（不弹错误弹窗）
+                window.__mockFailCmds = { probe_target_versions: { message: '离线环境 latest 查询失败', once: true } };
+                await refreshTargetVersions(false);
+                const silentOk = document.getElementById('errorOverlay').hidden;
+                // 本机版本仍保留显示
+                const codexAfterSilent = q('codex_desktop');
+                return { codex, wb, claude, cbVs, unInst, noOverflow, unRowH, infoText, forceArgs, btnRestored, errOpen, errTitle, errText, silentOk, codexAfterSilent };
+            })()""")
+            print("card versions:", vr)
+            ok(vr["codex"]["cur"] == "v26.1218.5643.0" and vr["codex"]["nw"] == "有新版本 v26.1218.6710.0", f"codex version row wrong: {vr}")
+            ok(vr["codex"]["updBtnHasNew"] and "26.1218.6710.0" in vr["codex"]["ubTitle"], f"codex update button highlight wrong: {vr['codex']}")
+            ok(vr["wb"]["cur"] == "v5.12.2" and vr["wb"]["nw"] == "有新版本 v5.13.2", f"workbuddy version row wrong: {vr['wb']}")
+            ok(vr["claude"]["cur"] == "v19.56994.1.0" and vr["claude"]["nw"] is None and not vr["claude"]["updBtnHasNew"], f"up-to-date card should show version without new badge: {vr['claude']}")
+            ok(vr["cbVs"]["cur"] is None and vr["cbVs"]["nw"] is None, f"unknown local version must not show fake version or update: {vr['cbVs']}")
+            ok(vr["unInst"]["cur"] is None and vr["unInst"]["nw"] is None and vr["unRowH"] == 0, f"uninstalled card must not reserve version row: {vr}")
+            ok(vr["noOverflow"], "version row overflows card width")
+            ok("有新版本可更新" in vr["infoText"], f"detectInfo missing update summary: {vr['infoText']}")
+            ok(vr["forceArgs"] and vr["forceArgs"]["forceLatest"] is True and vr["btnRestored"], f"manual refresh button state wrong: {vr}")
+            ok(vr["errOpen"] and vr["errTitle"] == "检查新版本失败" and "sk-abcdef1234567890abcdef1234567890" not in vr["errText"], f"manual refresh error modal failed: {vr}")
+            ok(vr["silentOk"] and vr["codexAfterSilent"]["cur"] == "v26.1218.5643.0", f"auto refresh failure must be silent and keep local version: {vr}")
+
+            # 截图：已安装卡片当前版本号 + 有新版本徽标
+            evj(p, """(function(){
+                targetGroupFilter = 'all'; targetFilter = 'all';
+                document.getElementById('targetSearch').value = '';
+                applyTargetFilter();
+                document.querySelector('#targets .target[data-id="codex_desktop"]').scrollIntoView({block:'center'});
+            })()""")
+            time.sleep(0.2)
+            shot(p, "shot-card-versions-dark.png")
+            evj(p, """(function(){
+                document.documentElement.dataset.theme = 'light';
+                localStorage.setItem('ev_theme', 'light');
+            })()""")
+            time.sleep(0.1)
+            shot(p, "shot-card-versions-light.png")
+            evj(p, """(function(){
+                document.documentElement.dataset.theme = 'dark';
+                localStorage.removeItem('ev_theme');
+                window.__mockSetCardInstalled('codex_desktop', false);
+                window.__mockSetCardInstalled('workbuddy', false);
+                window.__mockSetCardInstalled('claude_desktop', false);
+                window.__mockSetCardInstalled('codebuddy_vs', false);
+                window.__mockSetCardInstalled('codebuddy_vscode', false);
+                targetVersions.clear();
+                renderTargets();
+            })()""")
+
             # ============ 2) 单版本安装/更新弹窗（CLI 与 MSIX Desktop 分开） ============
             inst_msix = evj(p, """(async function(){
                 await openInstallModal('codex_desktop', 'install');

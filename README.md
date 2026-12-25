@@ -85,6 +85,19 @@
 - **VS Code 插件（6 张）与 CodeBuddy VS 插件**：「启动」打开宿主编辑器（定位 `Code.exe` 或 `code` 命令、按兼容版本选择 VS 2022 的 `devenv.exe`）；「重启」关闭并重新打开宿主编辑器以完整重载扩展。因会关闭所有编辑器窗口，确认框明确提醒先保存代码。
 - **与安装/卸载任务及错误弹窗联动**：安装/更新/卸载任务运行期间「启动 / 重启」按钮禁用；启动或重启失败会走 v0.8.1 统一置顶错误弹窗（含密钥脱敏、原因与排查建议），不会只弹一闪而过的提示。
 
+### 2.9 卡片版本号与可用更新提示（v0.8.4，参考 CC Switch）
+
+参考 **CC Switch（Apps 页）** 的版本展示方式（`当前版本号` + 下方/旁边的 `有新版本 x.y.z`），目标应用卡片现在直接标明本机版本与可用更新：
+
+- **已安装卡片**：状态行下方以等宽字体显示当前已安装版本号（如 `v2.9.15`、`v5.12.2`），版本号来自注册表 `DisplayVersion`、AppX 包版本、扩展 `package.json`/`vsixmanifest` 或程序 `--version`（npm 包直接读 `package.json` 秒回），与安装弹窗内的「本机版本」口径一致。
+- **有更新时同时展示新版本号**：当官方最新版本高于本机版本时，在版本号旁显示暖色徽标 `有新版本 vX.Y.Z`，同时下方「**更新**」按钮变为高亮琥珀色并附带目标版本提示（悬停可见 `当前 → 新版本`），底部统计行同步汇总「N 个有新版本可更新」。
+- **已是最新 / 版本未知 / 未安装**：
+  - 本机版本已不低于官方版本：只显示当前版本号，不显示多余的新版本行（MSIX 应用沿用主版本一致保护，避免不同编号体系误报更新）。
+  - 个别工具未公开本地版本号（如部分绿色版）：回退为「版本号暂未获取」/已安装状态，不会误报有更新。
+  - **未安装卡片不显示版本行**，也不为未安装卡片发起最新版网络查询，保持卡片紧凑。
+- **性能与刷新机制**：后端 `toolmgr/versions.rs` 使用最多 6 个并行工作线程批量探测，仅对**已安装**卡片联网查询官方最新版本（npm、winget-pkgs 清单、GitHub Release 重定向、扩展市场等），并对最新版本结果做 **10 分钟内存缓存**；前端通过局部 DOM 更新填充版本号，不会整屏重排或打断勾选。
+- **自动与手动刷新**：启动初始化后自动后台探测一次，切回「目标应用」页超过 5 分钟自动重查；安装/更新/卸载任务完成后自动重查本机版本。工具栏新增「**刷新版本**」按钮可随时手动强制重查官方最新版本；手动刷新失败弹出统一错误弹窗（带密钥脱敏与「重试检查」按钮），自动后台刷新失败静默降级、保留已显示的本机版本。
+
 ### 3. 支持的客户端（自动探测 → 自动写入，无需手动找路径）
 
 本机共 **38 张独立版本卡片**（覆盖 21 个产品/项目的 38 个独立版本形态）：
@@ -160,7 +173,7 @@ evanone-connect/
 │  │  ├─ net.rs            站点登录 / Key 列表 / 模型列表拉取（ureq）
 │  │  ├─ model.rs          数据结构与 Settings
 │  │  ├─ fsutil.rs         原子写、备份、打码、JSONC 去注释
-│  │  ├─ toolmgr/           一键安装/更新/卸载/启动模块（mod.rs 任务调度与命令、launch.rs 启动与重启、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
+│  │  ├─ toolmgr/           一键安装/更新/卸载/启动模块（mod.rs 任务调度与命令、launch.rs 启动与重启、versions.rs 批量版本号与更新探测、plans.rs 各渠道静默安装器、plugins.rs VS Code/VS 插件与原生 CLI/特殊桌面、uninstall.rs 安全卸载、runtime.rs 代理下载/哈希/ZIP/进程/PATH）
 │  │  ├─ adapters/         mod.rs（38 卡片注册表/分组/探测） + 20 个客户端适配器
 │  │  ├─ resources/        codex_native_responses_template.json（Codex 目录模板）
 │  │  └─ tests.rs          单元/端到端测试 + 4 项联网/本机探测快照（ignored）
@@ -183,7 +196,7 @@ cargo test detect_real_home -- --ignored --nocapture   # 打印本机真实探�
 cd .. && python dev/gen_preview.py && npx tauri build --bundles nsis
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.3_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.3_x64-setup.exe`。
+产物：`src-tauri/target/release/bundle/nsis/Evanone Connect_0.8.4_x64-setup.exe`（currentUser 安装），并复制到 `dist/Evanone-Connect_0.8.4_x64-setup.exe`。
 
 - 安装包内嵌 **WebView2 引导器**：目标机器缺 WebView2 时自动联网安装一次（约 2 MB）；Win11 默认自带。要完全离线可把 `webviewInstallMode` 改成 `offlineInstaller`（安装包约 130 MB）。
 - 安装位置：`%LOCALAPPDATA%\Evanone Connect\evanone-connect.exe`；设置、备份、记录在 `%APPDATA%\com.evanone.connect\`。

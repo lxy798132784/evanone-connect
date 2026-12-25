@@ -1,5 +1,6 @@
 //! 应用一键安装 / 无感更新 / 卸载模块：区分 Desktop 与 CLI、支持自定义目录与后台任务进度轮询。
 pub mod launch;
+pub mod versions;
 pub mod plans;
 pub(crate) mod runtime;
 mod uninstall;

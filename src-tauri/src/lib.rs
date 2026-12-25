@@ -510,6 +510,7 @@ pub fn run() {
             get_target_draft,
             preview_target_override,
             toolmgr::inspect_tool_install,
+            toolmgr::versions::probe_target_versions,
             toolmgr::start_tool_install,
             toolmgr::get_tool_task,
             toolmgr::list_tool_tasks,

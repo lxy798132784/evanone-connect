@@ -408,6 +408,31 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     window.__openedPaths.push({ targetId: args.targetId, dir });
     return dir;
   }
+  if (cmd === "probe_target_versions") {
+    await new Promise(r => setTimeout(r, window.__mockVerDelay ?? 30));
+    const sample = {
+      codex_desktop: { local_version: "26.1218.5643.0", latest_version: "26.1218.6710.0", update_available: true },
+      workbuddy: { local_version: "5.12.2", latest_version: "5.13.2", update_available: true },
+      claude_desktop: { local_version: "19.56994.1.0", latest_version: "19.39161.7", update_available: false },
+      codebuddy_vs: { local_version: "", latest_version: "4.12.12419", update_available: false },
+      codebuddy_vscode: { local_version: "2.1.19", latest_version: "2.1.19", update_available: false },
+    };
+    const list = MOCK_TARGETS.map(c => {
+      const base = sample[c.id] || { local_version: "1.0.0", latest_version: "1.0.0", update_available: false };
+      const ov = (window.__mockVerOverride || {})[c.id] || {};
+      const m = Object.assign({}, base, ov);
+      return {
+        id: c.id,
+        installed: !!c.installed,
+        local_version: c.installed ? m.local_version : "",
+        latest_version: c.installed ? m.latest_version : "",
+        update_available: !!(c.installed && m.update_available),
+        latest_checked: !!c.installed,
+      };
+    });
+    window.__lastVersionProbeArgs = args;
+    return list;
+  }
   if (cmd === "launch_target_app" || cmd === "restart_target_app") {
     const c = MOCK_TARGETS.find(x => x.id === args.targetId) || { name: args.targetId };
     const act = cmd === "restart_target_app" ? "restart" : "launch";

@@ -1472,6 +1472,15 @@ td.a { color: var(--accent-2-text); }
 .t-actions { flex-wrap: nowrap; }
 .t-run-actions { margin-bottom: 5px; }
 .t-run-actions .t-act { flex: 1 1 50%; }
+.t-ver-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; min-height: 20px; }
+.t-ver-row:empty { margin-top: 0; min-height: 0; }
+.t-ver-cur { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.t-ver-new { font-family: var(--mono); font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--warning); background: var(--warning-soft); border: 1px solid var(--warning-line); white-space: nowrap; font-weight: 600; }
+.t-ver-dim { font-size: 11px; color: var(--text-muted); }
+.t-act.t-update.has-new { border-color: var(--warning-line); background: var(--warning-soft); color: var(--warning); }
+.t-act.t-update.has-new:hover:not(:disabled) { border-color: var(--warning); background: var(--warning-soft); color: var(--warning); }
+#refreshVersions.loading { opacity: 0.65; cursor: progress; }
+
 .t-act.t-launch { color: var(--accent-hover); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .t-act.t-launch:hover:not(:disabled) { background: var(--accent-tint); border-color: var(--accent); }
 .t-act.t-restart { color: var(--text); border-color: var(--line); }
