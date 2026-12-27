@@ -761,11 +761,17 @@ pub fn find_codebuddy_native_local(home: &Path, recorded_dirs: &[PathBuf]) -> Op
     best
 }
 
+/// 官方 `latest` 接口只返回版本号文本，真实文件位于同级 `releases/download/<ver>/`（而非 `releases/latest/download/`）。
+pub fn codebuddy_native_download_base(repo_latest: &str, ver: &str) -> String {
+    let release_root = repo_latest.trim().trim_end_matches('/').strip_suffix("/latest").unwrap_or(repo_latest.trim().trim_end_matches('/'));
+    format!("{release_root}/download/{}", ver.trim().trim_start_matches('v'))
+}
+
 pub fn install_codebuddy_native(ctx: &ExecCtx) -> Result<(String, String), String> {
     let repo = codebuddy_native_repo();
     let ver = fetch_codebuddy_native_version()?;
     let zip_name = if cfg!(target_arch = "aarch64") { "codebuddy-code_Windows_ARM64.zip" } else { "codebuddy-code_Windows_x86_64.zip" };
-    let base = format!("{repo}/download/{ver}");
+    let base = codebuddy_native_download_base(repo, &ver);
     (ctx.log)(&format!("下载 CodeBuddy 原生 CLI v{ver}（免 Node 原生二进制）…"));
     let sums = get_text(&format!("{base}/checksums.txt"), 15).unwrap_or_default();
     let sha = sums

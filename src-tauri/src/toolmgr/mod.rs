@@ -469,13 +469,12 @@ pub fn start_task_with_opts(
                                 && matches!(ed.method,
                                     MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop
                                     | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip | MethodKind::OpenCodeDesktop
-                                    | MethodKind::QoderCnInno | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup
-                                    | MethodKind::VsCodeExt { .. } | MethodKind::VsExt { .. })))
+                                    |                                     MethodKind::QoderCnInno | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup
+                                    | MethodKind::WingetMsix { .. } | MethodKind::VsCodeExt { .. } | MethodKind::VsExt { .. })))
                     {
                         after_ver = loc.version.clone();
                     }
                 }
-                versions::record_installed_latest(&app_id, &edition_id, &after_ver);
                 let rec_dir = if !after_dir.is_empty() { after_dir.clone() } else { "系统目录".into() };
                 save_record(
                     &data_dir,
@@ -845,6 +844,84 @@ Installers:
         assert_eq!(bundles.len(), 1);
         let b = super::plans::pick_winget_candidate(&bundles, "x64", "msix").unwrap();
         assert_eq!(b.get("InstallerUrl").and_then(|v| v.as_str()), Some("https://example.com/Demo.msixbundle"));
+    }
+
+    #[test]
+    fn winget_scope_inheritance_arch_preference_and_html_tree() {
+        // 顶层 Scope: user（如 Tencent.CodeBuddy）应继承到条目并随 scope 返回
+        let y = r#"
+PackageIdentifier: Tencent.CodeBuddy
+PackageVersion: 1.106.1
+InstallerType: inno
+Scope: user
+Installers:
+- Architecture: x64
+  InstallerUrl: https://example.com/user.exe
+"#;
+        let (_, list) = parse_winget_installer_yaml(y, "inno").unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].get("Scope").and_then(|v| v.as_str()), Some("user"));
+        let chosen = super::plans::pick_winget_candidate(&list, "x64", "inno").unwrap();
+        assert_eq!(chosen.get("Scope").and_then(|v| v.as_str()), Some("user"));
+
+        // neutral 排在前面时也应优先选择精确 x64
+        let y2 = r#"
+PackageVersion: 1.0.0
+InstallerType: nullsoft
+Installers:
+- Architecture: neutral
+  Scope: user
+  InstallerUrl: https://example.com/neutral.exe
+- Architecture: x64
+  Scope: user
+  InstallerUrl: https://example.com/x64.exe
+"#;
+        let (_, list2) = parse_winget_installer_yaml(y2, "nullsoft").unwrap();
+        let c2 = super::plans::pick_winget_candidate(&list2, "x64", "nullsoft").unwrap();
+        assert_eq!(c2.get("InstallerUrl").and_then(|v| v.as_str()), Some("https://example.com/x64.exe"));
+
+        // HTML 内嵌 embeddedData 解析：忽略父级/兄弟厂商目录与文件条目
+        let html = r#"<html><script type="application/json" data-target="react-app.embeddedData">{"payload":{"codeViewTreeRoute":{"tree":{"items":[{"name":"9.99.9","contentType":"directory"},{"name":"1.2.3","contentType":"directory"},{"name":"999.0.0","contentType":"file"}]}}},"codeViewFileTreeLayoutRoute":{"fileTree":{"manifests":{"items":[{"name":"888.0.0","contentType":"directory"}]}}}}</script><div "name":"777.0.0"></div></html>"#;
+        let names = super::plans::winget_versions_from_html(html);
+        assert_eq!(max_semver(names).as_deref(), Some("9.99.9"));
+
+        // CodeBuddy 原生包下载基址：去掉末尾 /latest 再拼 /download/<ver>
+        assert_eq!(
+            super::plugins::codebuddy_native_download_base("https://cos.example.com/pkg/releases/latest", "2.192.0"),
+            "https://cos.example.com/pkg/releases/download/2.192.0"
+        );
+        assert_eq!(
+            super::plugins::codebuddy_native_download_base("https://cos.example.com/pkg/releases/", "v2.192.0"),
+            "https://cos.example.com/pkg/releases/download/2.192.0"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn live_all_winget_packages_selection() {
+        for (pkg, ty) in [
+            ("Anthropic.Claude", "msix"),
+            ("OpenAI.ChatGPT", "msix"),
+            ("Tencent.WorkBuddy", "nullsoft"),
+            ("Tencent.CodeBuddy", "inno"),
+            ("MoonshotAI.KimiCodeDesktop", "nullsoft"),
+            ("Alibaba.QoderIDE", "inno"),
+            ("xAI.GrokBot", "nullsoft"),
+        ] {
+            let w = super::plans::winget_installer(pkg, ty).unwrap_or_else(|e| panic!("{pkg} ({ty}) resolve failed: {e}"));
+            println!("{pkg}: ver={} scope={} url={}", w.version, w.scope, w.url);
+            assert!(w.url.starts_with("https://"));
+        }
+        // CodeBuddy 原生包真实 zip 与 checksums 可达性（只读前 4 字节和 checksums 文本）
+        let repo = "https://acc-1258344699.cos.accelerate.myqcloud.com/@tencent-ai/codebuddy-code/releases/latest";
+        let ver = super::plugins::fetch_codebuddy_native_version().expect("native version");
+        let base = super::plugins::codebuddy_native_download_base(repo, &ver);
+        let zip_url = format!("{base}/codebuddy-code_Windows_x86_64.zip");
+        let agent = super::runtime::http_agent().unwrap();
+        let r = agent.get(&zip_url).set("Range", "bytes=0-3").call().expect("native zip reachable");
+        assert_eq!(r.status(), 206);
+        let sums = super::runtime::get_text(&format!("{base}/checksums.txt"), 15).expect("checksums.txt");
+        assert!(super::plans::parse_sha256_for_file(&sums, "codebuddy-code_Windows_x86_64.zip").is_some());
     }
 
     #[test]

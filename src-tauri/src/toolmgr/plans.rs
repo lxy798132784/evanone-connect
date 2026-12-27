@@ -381,15 +381,41 @@ pub fn max_semver<I: IntoIterator<Item = String>>(items: I) -> Option<String> {
         .max_by(|a, b| version_cmp(a, b))
 }
 
+/// 从 GitHub 目录页 HTML 解析版本目录名：优先精确解析内嵌 `react-app.embeddedData` 中当前目录的 `tree.items`
+/// （contentType == directory，避免把父级/兄弟软件包目录名混入 max_semver）；失败时回退 HTML `"name":"` 扫描。
+pub(crate) fn winget_versions_from_html(html: &str) -> Vec<String> {
+    let marker = "data-target=\"react-app.embeddedData\">";
+    if let Some(pos) = html.find(marker) {
+        let rest = &html[pos + marker.len()..];
+        if let Some(end) = rest.find("</script>") {
+            if let Ok(doc) = serde_json::from_str::<Value>(rest[..end].trim()) {
+                let items = doc
+                    .get("payload")
+                    .and_then(|p| p.get("codeViewTreeRoute"))
+                    .and_then(|c| c.get("tree"))
+                    .and_then(|t| t.get("items"))
+                    .and_then(|i| i.as_array());
+                if let Some(items) = items {
+                    let names: Vec<String> = items
+                        .iter()
+                        .filter(|it| it.get("contentType").and_then(|c| c.as_str()) == Some("directory"))
+                        .filter_map(|it| it.get("name").and_then(|n| n.as_str()).map(|s| s.trim().to_string()))
+                        .collect();
+                    if !names.is_empty() {
+                        return names;
+                    }
+                }
+            }
+        }
+    }
+    html.split("\"name\":\"").skip(1).filter_map(|rest| rest.split('"').next().map(|s| s.to_string())).collect()
+}
+
 pub fn winget_latest_version(pkg_id: &str) -> Result<String, String> {
     let dir = winget_dir_for(pkg_id);
     let html = get_text(&format!("https://github.com/microsoft/winget-pkgs/tree/master/manifests/{dir}"), 20)
         .map_err(|e| format!("获取 {pkg_id} 版本列表失败：{e}"))?;
-    let names: Vec<String> = html
-        .split("\"name\":\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next().map(|s| s.to_string()))
-        .collect();
+    let names = winget_versions_from_html(&html);
     max_semver(names).ok_or_else(|| format!("未能在 winget 清单目录中找到 {pkg_id} 的版本号"))
 }
 
@@ -416,14 +442,27 @@ pub fn parse_winget_installer_yaml(yaml_text: &str, want_type: &str) -> Result<(
     let ver = yaml_str(&doc, "PackageVersion").ok_or("安装清单缺少 PackageVersion")?;
     // winget schema 允许把 InstallerType 放在顶层作为默认，条目内字段可省略（如 OpenAI.ChatGPT 26.1212+）。
     let default_type = yaml_str(&doc, "InstallerType");
+    let default_scope = yaml_str(&doc, "Scope");
     let list = doc.get("Installers").and_then(|x| x.as_sequence()).ok_or("安装清单缺少 Installers")?;
     let matched: Vec<serde_yaml::Value> = list
         .iter()
-        .filter(|it| {
-            let eff = yaml_str(it, "InstallerType").or_else(|| default_type.clone());
-            eff.map(|t| winget_type_matches(&t, want_type)).unwrap_or(false)
+        .filter_map(|it| {
+            let eff_type = yaml_str(it, "InstallerType").or_else(|| default_type.clone());
+            if !eff_type.as_deref().map(|t| winget_type_matches(t, want_type)).unwrap_or(false) {
+                return None;
+            }
+            // 规范化继承字段：把顶层默认 InstallerType / Scope 写回候选条目，后续 Scope 选择与 scope 返回保持一致
+            let mut m = it.as_mapping()?.clone();
+            let ty_key = serde_yaml::Value::String("InstallerType".into());
+            let sc_key = serde_yaml::Value::String("Scope".into());
+            if !m.contains_key(&ty_key) {
+                if let Some(t) = &default_type { m.insert(ty_key, serde_yaml::Value::String(t.clone())); }
+            }
+            if !m.contains_key(&sc_key) {
+                if let Some(s) = &default_scope { m.insert(sc_key, serde_yaml::Value::String(s.clone())); }
+            }
+            Some(serde_yaml::Value::Mapping(m))
         })
-        .cloned()
         .collect();
     Ok((ver, matched))
 }
@@ -434,6 +473,13 @@ pub fn pick_winget_candidate(
     arch: &str,
     want_type: &str,
 ) -> Option<serde_yaml::Value> {
+    let score = |it: &serde_yaml::Value| -> u32 {
+        let s = yaml_str(it, "Scope").unwrap_or_default();
+        let scope_score = if s.eq_ignore_ascii_case("user") { 4 } else { 1 };
+        let a = yaml_str(it, "Architecture").unwrap_or_default();
+        let arch_score = if a.eq_ignore_ascii_case(arch) { 2 } else { 1 };
+        scope_score * 10 + arch_score
+    };
     let pick = |require_user: bool| -> Option<serde_yaml::Value> {
         candidates
             .iter()
@@ -446,7 +492,7 @@ pub fn pick_winget_candidate(
                 };
                 a_ok && s_ok
             })
-            .max_by_key(|it| yaml_str(it, "Scope").map(|s| if s.eq_ignore_ascii_case("user") { 2 } else { 1 }).unwrap_or(1))
+            .max_by_key(|it| score(it))
             .cloned()
     };
     pick(true).or_else(|| pick(false))
@@ -617,7 +663,15 @@ fn dsh_channel_release(is_next: bool) -> Result<(String, String, Option<HashExpe
 
     if let Ok(loc) = dsh_channel_location(is_next) {
         if let Some((ver, asset_name)) = parse_dsh_channel_location(&loc, is_next) {
-            return Ok(build_from_ver(&ver, &asset_name));
+            // 官网 302 Location 目前指向 ModelScope CDN（与 GitHub Release 文件同源同 SHA256）。
+            // 优先用官网返回的真实分发地址下载（国内更快、不会因 GitHub tag 未同步而 404），SHA256 仍取 GitHub 同版本校验和。
+            let mut tuple = build_from_ver(&ver, &asset_name);
+            if loc.starts_with("https://") || loc.starts_with("http://") {
+                tuple.1 = loc;
+            } else if loc.starts_with('/') {
+                tuple.1 = format!("https://www.dshdesktop.cn{loc}");
+            }
+            return Ok(tuple);
         }
     }
 
@@ -697,21 +751,36 @@ fn github_nsis_release(repo: &str, asset_name_fn: &dyn Fn(&str) -> String) -> Re
 
 fn install_github_nsis(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, repo: &str, asset_name_fn: &dyn Fn(&str) -> String, label: &str, install_root: &Path, stage_dir: &Path) -> Result<(String, String), String> {
     let tuple = github_nsis_release(repo, asset_name_fn)?;
-    run_github_nsis_tuple(ctx, app_id, ed, label, install_root, stage_dir, tuple)
+    run_github_nsis_tuple(ctx, app_id, ed, label, install_root, stage_dir, tuple, None)
 }
 
 fn install_dsh_channel(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, is_next: bool, label: &str, install_root: &Path, stage_dir: &Path) -> Result<(String, String), String> {
     let tuple = dsh_channel_release(is_next)?;
-    run_github_nsis_tuple(ctx, app_id, ed, label, install_root, stage_dir, tuple)
+    // 若主下载源（如官网 302 指向的 ModelScope）下载失败，回退到 GitHub Release 同版本资产重试
+    let gh_fallback = format!(
+        "https://github.com/anywhere-labs/dsh-desktop/releases/download/v{}/{}",
+        tuple.0,
+        if is_next { dsh_next_asset_name(&tuple.0) } else { dsh_desktop_asset_name(&tuple.0) }
+    );
+    let fb = if gh_fallback != tuple.1 { Some(gh_fallback.as_str()) } else { None };
+    run_github_nsis_tuple(ctx, app_id, ed, label, install_root, stage_dir, tuple, fb)
 }
 
-fn run_github_nsis_tuple(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, label: &str, install_root: &Path, stage_dir: &Path, (ver, url, expect): (String, String, Option<HashExpect>)) -> Result<(String, String), String> {
-    (ctx.log)(&format!("从 GitHub 官方 Release 下载 {label} v{ver}…"));
+fn run_github_nsis_tuple(ctx: &ExecCtx, app_id: &str, ed: &EditionSpec, label: &str, install_root: &Path, stage_dir: &Path, (ver, url, expect): (String, String, Option<HashExpect>), fallback_url: Option<&str>) -> Result<(String, String), String> {
+    (ctx.log)(&format!("从官方渠道下载 {label} v{ver}…"));
     if expect.is_none() {
         (ctx.log)("提示：未获取到 SHA256SUMS 校验值，将使用官方 HTTPS 直链下载。");
     }
     let dest = stage_dir.join(format!("{app_id}-{}-setup.exe", ed.id));
-    download_to_file(&url, &dest, expect.as_ref(), &|d, t| (ctx.progress)("正在下载官方安装包", download_ratio(d, t) * 88.0, d, t))?;
+    let dl_res = download_to_file(&url, &dest, expect.as_ref(), &|d, t| (ctx.progress)("正在下载官方安装包", download_ratio(d, t) * 88.0, d, t));
+    if let Err(e) = dl_res {
+        if let Some(fb) = fallback_url {
+            (ctx.log)(&format!("主下载源失败（{e}），切换备用官方源重试…"));
+            download_to_file(fb, &dest, expect.as_ref(), &|d, t| (ctx.progress)("正在下载官方安装包", download_ratio(d, t) * 88.0, d, t))?;
+        } else {
+            return Err(e);
+        }
+    }
     (ctx.progress)("正在静默安装（NSIS）", 92.0, 0, None);
     exec_nsis(&dest, install_root, "user", ctx)?;
     fs::remove_file(&dest).ok();
@@ -1619,7 +1688,7 @@ fn exec_nsis(installer: &Path, dir: &Path, scope: &str, ctx: &ExecCtx) -> Result
 
 pub(super) fn exec_inno(installer: &Path, dir: &Path, ctx: &ExecCtx) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("创建安装目录失败 {}：{e}", dir.display()))?;
-    let args: Vec<String> = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS"]
+    let args: Vec<String> = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS", "/mergetasks=!runcode"]
         .iter()
         .map(|s| s.to_string())
         .collect();

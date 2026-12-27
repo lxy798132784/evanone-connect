@@ -11,16 +11,8 @@ use super::plans::{fetch_latest_version, find_edition, is_remote_newer, version_
 use super::{load_records, now_ms};
 use crate::AppState;
 
-/// 安装/更新成功后把已落盘的新版本记入最新版本缓存，避免卡片仍提示「有新版本（旧目标）」。
-pub fn record_installed_latest(app_id: &str, edition_id: &str, version: &str) {
-    let v = normalize_ver(version);
-    if v.is_empty() {
-        return;
-    }
-    if let Ok(mut map) = LATEST_CACHE.lock() {
-        map.insert((app_id.to_string(), edition_id.to_string()), (v, now_ms()));
-    }
-}
+// 注意：LATEST_CACHE 只缓存 fetch_latest_version 查到的真实官方最新版，不用本地已装版本覆盖，
+// 以免 winget 包滞后或本地与远端版本口径不同（如 Claude MSIX）时污染「最新版本」显示。
 
 /// 判断安装后探测到的本机版本是否已落盘：已变化（相对更新前），或已达到安装器声明的目标版本。
 pub fn local_version_settled(loc_version: &str, before_version: &str, expected_version: &str) -> bool {
