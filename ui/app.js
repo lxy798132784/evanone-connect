@@ -51,6 +51,11 @@ const launchBusy = new Set();
 const targetVersions = new Map();
 let verProbeLoading = false;
 let verProbeLastAt = 0;
+let verProbePending = false;
+// 卡片最近一次安装/更新/卸载完成的时间戳：阻止更早发起的全量探测用旧快照覆盖刚更新的版本号
+const cardVerTouchedAt = new Map();
+// 任务刚完成时记录的期望本机版本：15 秒内本机探测若仍返回更旧的值（注册表/AppX 延迟写入），不回退显示
+const cardVerExpect = new Map();
 const notifiedToolTasks = new Set();
 const knownToolTaskStatus = new Map();
 
@@ -2097,31 +2102,116 @@ function updateDetectInfoText() {
   el.textContent = base + updTxt + (installed ? "（点「刷新版本」可重查官方最新版）" : "");
 }
 
-function applyTargetVersions(list) {
+function refreshCardVersionDom(cid) {
+  const item = targetVersions.get(cid);
+  const t = targets.find((x) => x.id === cid);
+  const card = document.querySelector(`#targets .target[data-id="${cid}"]`);
+  if (!card || !t) return;
+  const vr = card.querySelector(".t-ver-row");
+  if (vr) vr.innerHTML = cardVersionInnerHtml(t);
+  const ub = card.querySelector(".t-update");
+  if (ub && t.installed && !ub.disabled && item) {
+    const hasNew = !!(item.update_available && item.latest_version);
+    ub.classList.toggle("has-new", hasNew);
+    ub.title = hasNew
+      ? `有新版本 ${fmtVerLabel(item.latest_version)}（当前 ${item.local_version ? fmtVerLabel(item.local_version) : "版本未知"}），点击无感更新`
+      : "无感更新此独立版本到官方最新版";
+  }
+}
+
+function applyTargetVersions(list, reqAt) {
   if (!Array.isArray(list)) return;
   for (const item of list) {
     if (!item || !item.id) continue;
+    // 该卡片在本次探测发起后又完成了安装/更新/卸载：旧快照不能覆盖新结果
+    if (reqAt && (cardVerTouchedAt.get(item.id) || 0) > reqAt) continue;
+    const exp = cardVerExpect.get(item.id);
+    if (exp) {
+      if (Date.now() - exp.at > 15000) {
+        cardVerExpect.delete(item.id);
+      } else if (exp.uninstall) {
+        if (item.installed) continue;
+        cardVerExpect.delete(item.id);
+      } else if (exp.ver) {
+        const lv = normLocalVer(item.local_version || "");
+        if (!lv || (lv !== exp.ver && compareLocalVer(lv, exp.ver) < 0)) {
+          const cur = targetVersions.get(item.id);
+          if (cur) cur.update_available = false;
+          refreshCardVersionDom(item.id);
+          continue;
+        }
+        cardVerExpect.delete(item.id);
+      }
+    }
     targetVersions.set(item.id, item);
     const t = targets.find((x) => x.id === item.id);
-    if (!t) continue;
-    const card = document.querySelector(`#targets .target[data-id="${item.id}"]`);
-    if (!card) continue;
-    const vr = card.querySelector(".t-ver-row");
-    if (vr) vr.innerHTML = cardVersionInnerHtml(t);
-    const ub = card.querySelector(".t-update");
-    if (ub && t.installed && !ub.disabled) {
-      const hasNew = !!(item.update_available && item.latest_version);
-      ub.classList.toggle("has-new", hasNew);
-      ub.title = hasNew
-        ? `有新版本 ${fmtVerLabel(item.latest_version)}（当前 ${item.local_version ? fmtVerLabel(item.local_version) : "版本未知"}），点击无感更新`
-        : "无感更新此独立版本到官方最新版";
-    }
+    if (t) t.installed = !!item.installed;
+    refreshCardVersionDom(item.id);
   }
   updateDetectInfoText();
 }
 
+function normLocalVer(v) {
+  const t = String(v || "").trim();
+  return /^[vV]\d/.test(t) ? t.slice(1).trim() : t;
+}
+
+function compareLocalVer(a, b) {
+  const pa = String(a || "").split("-")[0].split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || "").split("-")[0].split(".").map((x) => parseInt(x, 10) || 0);
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+// 任务一完成就用后端 version_after 立即刷新卡片版本号，零等待；随后再由定向探测精确校准 update_available
+function applyTaskVersionImmediately(snap) {
+  if (!snap || snap.status !== "done") return;
+  const cid = cardIdForTask(snap);
+  if (!cid) return;
+  cardVerTouchedAt.set(cid, Date.now());
+  const tCard = targets.find((x) => x.id === cid);
+  const prev = targetVersions.get(cid) || {};
+  if (snap.mode === "uninstall") {
+    cardVerExpect.set(cid, { uninstall: true, at: Date.now() });
+    if (tCard) tCard.installed = false;
+    targetVersions.set(cid, {
+      id: cid, installed: false, local_version: "",
+      latest_version: prev.latest_version || "", update_available: false, latest_checked: !!prev.latest_checked,
+    });
+    return;
+  }
+  const nv = normLocalVer(snap.version_after || "");
+  if (!nv) return;
+  cardVerExpect.set(cid, { ver: nv, at: Date.now() });
+  const latest = prev.latest_version || "";
+  const sameScheme = latest && String(latest).split(".").length === String(nv).split(".").length;
+  const upd = !!(latest && sameScheme && compareLocalVer(latest, nv) > 0);
+  if (tCard) tCard.installed = true;
+  targetVersions.set(cid, {
+    id: cid, installed: true, local_version: nv,
+    latest_version: latest, update_available: upd, latest_checked: !!latest || !!prev.latest_checked,
+  });
+}
+
+// 只探测刚变更的那张卡（复用最新版本缓存、不抢全量刷新锁），毫秒~亚秒级返回
+async function probeTargetCardsOnce(cardIds) {
+  if (!Array.isArray(cardIds) || !cardIds.length) return;
+  const reqAt = Date.now();
+  try {
+    const list = await invoke("probe_target_versions", { forceLatest: false, cardIds });
+    applyTargetVersions(list || [], reqAt);
+  } catch (e) { /* 定向复核失败时保留刚更新的 version_after */ }
+}
+
 async function refreshTargetVersions(manual) {
-  if (verProbeLoading) return;
+  if (verProbeLoading) {
+    verProbePending = true;
+    return;
+  }
   verProbeLoading = true;
   const btn = $("#refreshVersions");
   if (btn) {
@@ -2135,9 +2225,10 @@ async function refreshTargetVersions(manual) {
     if (vr) vr.innerHTML = cardVersionInnerHtml(t);
   }
   try {
+    const reqAt = Date.now();
     const list = await invoke("probe_target_versions", { forceLatest: !!manual });
     verProbeLastAt = Date.now();
-    applyTargetVersions(list || []);
+    applyTargetVersions(list || [], reqAt);
     if (manual) {
       const ups = (list || []).filter((x) => x && x.installed && x.update_available).length;
       toast(ups > 0 ? `版本检查完成：${ups} 个已安装应用有新版本可更新` : "版本检查完成：已安装应用均为最新版本");
@@ -2162,6 +2253,10 @@ async function refreshTargetVersions(manual) {
       btn.disabled = false;
       btn.classList.remove("loading");
       btn.textContent = "刷新版本";
+    }
+    if (verProbePending) {
+      verProbePending = false;
+      refreshTargetVersions(false);
     }
   }
 }
@@ -2530,6 +2625,13 @@ function formatBytes(n) {
 }
 
 async function refreshToolTargetsAfterTask(snap) {
+  if (!snap) return;
+  const cid = cardIdForTask(snap);
+  // 先同步应用任务回写的版本号并立刻重绘，不等待 detect_targets / 全量版本探测
+  if (snap.status === "done") applyTaskVersionImmediately(snap);
+  renderTargets();
+  updateDetectInfoText();
+
   try {
     const next = await invoke("detect_targets");
     if (Array.isArray(next)) {
@@ -2540,9 +2642,14 @@ async function refreshToolTargetsAfterTask(snap) {
         else if (!isKeylessTarget(t)) selected.add(t.id);
       }
       renderTargets();
-      refreshTargetVersions(false);
     }
   } catch (e) { /* 忽略重新探测失败 */ }
+
+  // 只对刚操作的卡片做定向复查（立即一次 + 2.5s 后兜底一次，防安装器极晚落盘）
+  if (cid && snap.status === "done") {
+    probeTargetCardsOnce([cid]);
+    setTimeout(() => probeTargetCardsOnce([cid]), 2500);
+  }
 }
 
 function handleToolTasksList(list) {

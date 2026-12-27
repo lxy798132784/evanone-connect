@@ -436,26 +436,46 @@ pub fn start_task_with_opts(
 
         match result {
             Ok((ver_from_exec, bin_path)) => {
-                // 安装后再探测一次实际版本与真实安装目录（插件目录取宿主扩展目录而非空 install_root）
+                // 安装后再探测一次实际版本与真实安装目录（插件目录取宿主扩展目录而非空 install_root）。
+                // NSIS / MSIX 偶发安装器主进程先退出、注册表或 AppX 晚几百毫秒~数秒才刷新：
+                // 在最多 5 秒预算内短轮询确认本机版本已落盘（一旦变化或达到目标版本立即返回，不拖慢正常情况）。
+                let loc = {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    let mut cur = versions::probe_local_once(&home, &app_id, &ed, &install_root);
+                    let mut attempt = 0u32;
+                    while attempt < 8 && std::time::Instant::now() < deadline {
+                        if versions::local_version_settled(&cur.version, &version_before, &ver_from_exec) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        cur = versions::probe_local_once(&home, &app_id, &ed, &install_root);
+                        attempt += 1;
+                    }
+                    cur
+                };
                 let mut after_ver = ver_from_exec.clone();
                 let mut after_dir = if install_root.as_os_str().is_empty() { String::new() } else { install_root.to_string_lossy().to_string() };
-                let mut cache = DetectCache::new();
-                let loc = cache.detect_local_scoped(&home, &app_id, &ed, if install_root.as_os_str().is_empty() { &[] } else { std::slice::from_ref(&install_root) }, true);
                 if loc.installed {
                     if !loc.install_dir.is_empty() {
                         after_dir = loc.install_dir.clone();
                     }
+                    // 若本机探测值仍停留在更新前的旧版本，而安装器明确安装了新版本，优先采用目标版本而非旧注册表残留
+                    let still_before = !version_before.is_empty()
+                        && versions::normalize_ver(&loc.version) == versions::normalize_ver(&version_before)
+                        && versions::normalize_ver(&ver_from_exec) != versions::normalize_ver(&version_before);
                     if !loc.version.is_empty()
                         && (after_ver.is_empty()
-                            || matches!(ed.method,
-                                MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop
-                                | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip | MethodKind::OpenCodeDesktop
-                                | MethodKind::QoderCnInno | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup
-                                | MethodKind::VsCodeExt { .. } | MethodKind::VsExt { .. }))
+                            || (!still_before
+                                && matches!(ed.method,
+                                    MethodKind::WingetNsis { .. } | MethodKind::WingetInno { .. } | MethodKind::AntigravityDesktop
+                                    | MethodKind::ZcodeDesktop | MethodKind::CcswitchZip | MethodKind::OpenCodeDesktop
+                                    | MethodKind::QoderCnInno | MethodKind::CodexPlusSetup | MethodKind::DshNextSetup | MethodKind::DshDesktopSetup
+                                    | MethodKind::VsCodeExt { .. } | MethodKind::VsExt { .. })))
                     {
-                        after_ver = loc.version;
+                        after_ver = loc.version.clone();
                     }
                 }
+                versions::record_installed_latest(&app_id, &edition_id, &after_ver);
                 let rec_dir = if !after_dir.is_empty() { after_dir.clone() } else { "系统目录".into() };
                 save_record(
                     &data_dir,

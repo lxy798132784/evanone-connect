@@ -7,9 +7,34 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
-use super::plans::{fetch_latest_version, find_edition, is_remote_newer, DetectCache, MethodKind};
+use super::plans::{fetch_latest_version, find_edition, is_remote_newer, version_cmp, DetectCache, LocalInstall, MethodKind};
 use super::{load_records, now_ms};
 use crate::AppState;
+
+/// 安装/更新成功后把已落盘的新版本记入最新版本缓存，避免卡片仍提示「有新版本（旧目标）」。
+pub fn record_installed_latest(app_id: &str, edition_id: &str, version: &str) {
+    let v = normalize_ver(version);
+    if v.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = LATEST_CACHE.lock() {
+        map.insert((app_id.to_string(), edition_id.to_string()), (v, now_ms()));
+    }
+}
+
+/// 判断安装后探测到的本机版本是否已落盘：已变化（相对更新前），或已达到安装器声明的目标版本。
+pub fn local_version_settled(loc_version: &str, before_version: &str, expected_version: &str) -> bool {
+    let lv = normalize_ver(loc_version);
+    if lv.is_empty() {
+        return false;
+    }
+    let bv = normalize_ver(before_version);
+    let ev = normalize_ver(expected_version);
+    if !ev.is_empty() && version_cmp(&lv, &ev).is_eq() {
+        return true;
+    }
+    lv != bv
+}
 
 /// 最新版本查询缓存有效期：10 分钟（本机版本每次实时探测，不写缓存）
 const LATEST_CACHE_TTL_MS: u64 = 10 * 60 * 1000;
@@ -57,7 +82,13 @@ struct ProbeItem {
     rec_dirs: Vec<PathBuf>,
 }
 
-pub fn probe_target_versions_inner(home: &Path, data_dir: &Path, force_latest: bool) -> Vec<TargetVersionInfo> {
+pub fn probe_target_versions_inner(home: &Path, data_dir: &Path, force_latest: bool, card_ids: Option<&[String]>) -> Vec<TargetVersionInfo> {
+    if let Some(ids) = card_ids {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+    }
+    let targeted = card_ids.is_some();
     let cards = crate::adapters::detect_all_in(home, Some(data_dir));
     let records = load_records(data_dir);
     let mut items: Vec<ProbeItem> = Vec::with_capacity(cards.len());
@@ -65,6 +96,11 @@ pub fn probe_target_versions_inner(home: &Path, data_dir: &Path, force_latest: b
         // 仅探测支持 toolmgr 安装/版本查询的 44 张独立卡
         if c.app_id.is_empty() || find_edition(&c.app_id, &c.edition_id).is_none() {
             continue;
+        }
+        if let Some(ids) = card_ids {
+            if !ids.contains(&c.id) {
+                continue;
+            }
         }
         let rec_dirs: Vec<PathBuf> = records
             .iter()
@@ -120,7 +156,8 @@ pub fn probe_target_versions_inner(home: &Path, data_dir: &Path, force_latest: b
                     if !force_latest {
                         if let Ok(map) = LATEST_CACHE.lock() {
                             if let Some((v, ts)) = map.get(&key) {
-                                if now_ms().saturating_sub(*ts) < LATEST_CACHE_TTL_MS {
+                                // 定向单卡复查优先秒回：缓存未过期即可用；缓存已过期但非强刷且非定向时才联网
+                                if targeted || now_ms().saturating_sub(*ts) < LATEST_CACHE_TTL_MS {
                                     cached_hit = Some(v.clone());
                                 }
                             }
@@ -168,12 +205,25 @@ pub fn probe_target_versions_inner(home: &Path, data_dir: &Path, force_latest: b
 }
 
 #[tauri::command]
-pub async fn probe_target_versions(state: tauri::State<'_, AppState>, force_latest: Option<bool>) -> Result<Vec<TargetVersionInfo>, String> {
+pub async fn probe_target_versions(
+    state: tauri::State<'_, AppState>,
+    force_latest: Option<bool>,
+    card_ids: Option<Vec<String>>,
+) -> Result<Vec<TargetVersionInfo>, String> {
     let home = state.home.clone();
     let data_dir = state.data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || probe_target_versions_inner(&home, &data_dir, force_latest.unwrap_or(false)))
-        .await
-        .map_err(|e| format!("版本探测后台任务异常：{e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        probe_target_versions_inner(&home, &data_dir, force_latest.unwrap_or(false), card_ids.as_deref())
+    })
+    .await
+    .map_err(|e| format!("版本探测后台任务异常：{e}"))
+}
+
+/// 单次读取本机安装：每次新建 DetectCache，避免复用安装前的注册表 / AppX 快照。
+pub fn probe_local_once(home: &Path, app_id: &str, ed: &super::plans::EditionSpec, install_root: &Path) -> LocalInstall {
+    let dirs: Vec<PathBuf> = if install_root.as_os_str().is_empty() { Vec::new() } else { vec![install_root.to_path_buf()] };
+    let mut cache = DetectCache::new();
+    cache.detect_local_scoped(home, app_id, ed, &dirs, true)
 }
 
 #[cfg(test)]
@@ -208,7 +258,7 @@ mod tests {
     fn live_probe_prints_installed_versions_on_this_machine() {
         let home = dirs_home();
         let data = home.join("AppData/Roaming/evanone-connect");
-        let out = probe_target_versions_inner(&home, &data, false);
+        let out = probe_target_versions_inner(&home, &data, false, None);
         for r in out.iter().filter(|r| r.installed) {
             println!(
                 "VER {}: local={} latest={} update={} checked={}",
@@ -226,6 +276,18 @@ mod tests {
         let v = fetch_latest_version(&dirs_home(), "grok_bot", &ed, false).expect("fetch ok").expect("some version");
         println!("GrokBot latest from winget-pkgs = {v}");
         assert!(v.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false));
+    }
+
+    #[test]
+    fn local_version_settled_logic() {
+        // 已变成新版本或达到目标版本 → 立即落定，无需额外等待
+        assert!(local_version_settled("5.14.0", "5.13.2", "5.14.0"));
+        assert!(local_version_settled("v5.14.0", "5.13.2", "5.14.0"));
+        assert!(local_version_settled("2.1.9", "2.1.9", "2.1.9")); // 本就已是最新
+        // 仍是旧版本或为空 → 尚未落盘，继续短窗口等待
+        assert!(!local_version_settled("5.13.2", "5.13.2", "5.14.0"));
+        assert!(!local_version_settled("", "5.13.2", "5.14.0"));
+        assert!(local_version_settled("1.2.4", "1.2.3", "")); // 无目标版本但本地已变化
     }
 
     fn dirs_home() -> PathBuf {

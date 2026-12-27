@@ -5,7 +5,7 @@
   <p>Version-aware lifecycle management for CLI tools, desktop apps and editor extensions — plus precise, reversible API key, endpoint and model setup.</p>
   <p><a href="#quick-start">Quick Start</a> · <a href="docs/SUPPORTED-TOOLS.md">Supported Tools</a> · <a href="docs/GUIDE.zh-CN.md">详细文档（中文）</a> · <a href="README.md">简体中文</a></p>
   <p>
-    <img src="https://img.shields.io/badge/version-0.8.7-blue" alt="Version 0.8.7" />
+    <img src="https://img.shields.io/badge/version-0.8.8-blue" alt="Version 0.8.8" />
     <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D6" alt="Windows x64" />
     <img src="https://img.shields.io/badge/stack-Tauri%202%20%7C%20Rust%20%7C%20Vanilla%20JS-dea584" alt="Tauri 2, Rust, Vanilla JS" />
     <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" />
@@ -75,7 +75,7 @@ It works with the built-in `evanone.com` defaults **and** with any OpenAI-compat
 
 **Requirements:** Windows 10/11 x64. The installer embeds the WebView2 bootstrapper, so no extra runtime is required. Rust 1.88+ and Node.js/npm are only needed to build from source.
 
-1. **Install** — download [Evanone.Connect_0.8.7_x64-setup.exe](https://github.com/lxy798132784/evanone-connect/releases/download/v0.8.7/Evanone.Connect_0.8.7_x64-setup.exe) from [GitHub Releases](https://github.com/lxy798132784/evanone-connect/releases/latest) and run it. It installs per-user to `%LOCALAPPDATA%\Evanone Connect\`. *The binary is not code-signed yet, so Windows SmartScreen may show a warning on first run.*
+1. **Install** — download [Evanone.Connect_0.8.8_x64-setup.exe](https://github.com/lxy798132784/evanone-connect/releases/download/v0.8.8/Evanone.Connect_0.8.8_x64-setup.exe) from [GitHub Releases](https://github.com/lxy798132784/evanone-connect/releases/latest) and run it. It installs per-user to `%LOCALAPPDATA%\Evanone Connect\`. *The binary is not code-signed yet, so Windows SmartScreen may show a warning on first run.*
 2. **Provide credentials** — on **Connect & Key**, either sign in to your New API / One API site, paste an API key, or choose a provider template. Optionally enable **Remember key** to persist the key locally; otherwise it stays in memory.
 3. **Fetch models** — click **Fetch Models** and toggle the models you want enabled. Disabled models are never written to target clients.
 4. **Select targets & import** — open **Target Apps**, select the installed editions you want, click **Preview & Import**, review the diff, then confirm. Each write is backed up automatically; **Import History** lets you roll back.

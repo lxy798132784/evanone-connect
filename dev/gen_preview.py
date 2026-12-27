@@ -332,7 +332,7 @@ function mockAdvanceTasks() {
         t.stage = isUn ? "卸载完成（已保留个人配置）" : "完成";
         t.percent = 100;
         t.downloaded_bytes = isUn ? 0 : (t.total_bytes || 50000000);
-        t.version_after = isUn ? "" : (t.version_before || "9.9.9");
+        t.version_after = isUn ? "" : (window.__mockNextInstallVersion || t.version_before || "9.9.9");
         t.finished_at = Date.now();
         t.logs = isUn
           ? ["已执行官方静默卸载参数（退出码 0）", "已移除程序文件与启动器", "已保留用户配置目录与历史数据", "✔ 卸载完成"]
@@ -343,6 +343,11 @@ function mockAdvanceTasks() {
           (mt.surfaces || []).forEach(sf => { sf.installed = !isUn; });
           if (isUn) mt.install_dir = "";
           else if (!mt.install_dir) mt.install_dir = t.install_dir || ("C:\\Tools\\" + mt.id);
+          if (!window.__mockVerOverride) window.__mockVerOverride = {};
+          if (!isUn && t.version_after) {
+            const prevOv = window.__mockVerOverride[mt.id] || {};
+            window.__mockVerOverride[mt.id] = Object.assign({}, prevOv, { local_version: t.version_after, update_available: false });
+          }
         }
       }
     } else {
@@ -446,6 +451,10 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
       };
     });
     window.__lastVersionProbeArgs = args;
+    if (Array.isArray(args.cardIds)) {
+      (window.__targetedVersionProbes = window.__targetedVersionProbes || []).push(args.cardIds.slice());
+      return list.filter(x => args.cardIds.includes(x.id));
+    }
     return list;
   }
   if (cmd === "launch_target_app" || cmd === "restart_target_app") {
@@ -560,6 +569,15 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
   if (cmd === "list_transactions") return MOCK_TX;
   return null;
 } } };
+
+// 测试可插拔钩子：允许浏览器测试模拟慢全量探测、慢 detect_targets 等竞态
+const __mockInvokeBase = window.__TAURI__.core.invoke;
+window.__TAURI__.core.invoke = (cmd, args) => {
+  if (typeof window.__mockInvokeHook === "function") {
+    return Promise.resolve(window.__mockInvokeHook(cmd, args || {}, __mockInvokeBase)).then(r => r === undefined ? __mockInvokeBase(cmd, args || {}) : r);
+  }
+  return __mockInvokeBase(cmd, args || {});
+};
 
 const AUTO = __AUTO__;
 function setVal(sel, v) { const el = document.querySelector(sel); if (!el) return; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }

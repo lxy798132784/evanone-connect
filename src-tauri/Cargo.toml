@@ -1,6 +1,6 @@
 [package]
 name = "evanone-connect"
-version = "0.8.7"
+version = "0.8.8"
 description = "Evanone Connect - 统一安装、更新、启动与配置本地 AI 应用与开发工具"
 authors = ["Evanone"]
 edition = "2021"

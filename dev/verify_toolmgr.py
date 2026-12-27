@@ -713,6 +713,71 @@ def main():
             ok(vr["errOpen"] and vr["errTitle"] == "检查新版本失败" and "sk-abcdef1234567890abcdef1234567890" not in vr["errText"], f"manual refresh error modal failed: {vr}")
             ok(vr["silentOk"] and vr["codexAfterSilent"]["cur"] == "v26.1218.5643.0", f"auto refresh failure must be silent and keep local version: {vr}")
 
+            # 无感更新完成后：版本号必须立即刷新、不被进行中的旧全量探测或慢 detect_targets 回滚，并走定向复查
+            instVer = evj(p, """(async function(){
+                window.__mockSetCardInstalled('workbuddy', true);
+                window.__mockVerOverride = Object.assign(window.__mockVerOverride || {}, {
+                  workbuddy: { local_version: '5.12.2', latest_version: '5.13.2', update_available: true }
+                });
+                renderTargets();
+                await refreshTargetVersions(true);
+                const q = id => {
+                    const c = document.querySelector(`#targets .target[data-id="${id}"]`);
+                    const cur = c.querySelector('.t-ver-cur');
+                    const nw = c.querySelector('.t-ver-new');
+                    const ub = c.querySelector('.t-update');
+                    return { cur: cur ? cur.textContent.trim() : null, nw: nw ? nw.textContent.trim() : null, hasNew: ub ? ub.classList.contains('has-new') : false };
+                };
+                const before = q('workbuddy');
+
+                window.__targetedVersionProbes = [];
+                const snapAt = { wbLocal: '5.12.2' }; // 模拟全量探测启动时抓取的旧注册表快照
+                window.__mockInvokeHook = async (cmd, args, base) => {
+                    if (cmd === 'probe_target_versions' && !args.cardIds) {
+                        await new Promise(r => setTimeout(r, 1200));
+                        return [{ id: 'workbuddy', installed: true, local_version: snapAt.wbLocal, latest_version: '5.13.2', update_available: true, latest_checked: true }];
+                    }
+                    if (cmd === 'detect_targets') {
+                        await new Promise(r => setTimeout(r, 800));
+                        return base(cmd, args);
+                    }
+                    return undefined;
+                };
+                // 发起一个慢全量探测（更新前已启动，verProbeLoading 占用中）
+                const slowFull = refreshTargetVersions(false);
+                await new Promise(r => setTimeout(r, 40));
+                // 模拟卡片后台任务完成回调（toast 与卡片刷新同一帧触发）
+                const wbMeta = targets.find(x => x.id === 'workbuddy');
+                const task = { task_id: 'tt-test-ver-immediate', app_id: wbMeta.app_id, edition_id: wbMeta.edition_id, edition_label: wbMeta.edition_label || '桌面版',
+                    mode: 'update', status: 'done', version_after: '5.13.2', started_at: Date.now(), finished_at: Date.now(), logs: [] };
+                const t0 = performance.now();
+                handleToolTasksList([task]);
+                const afterSync = q('workbuddy');
+                const syncMs = Math.round(performance.now() - t0);
+                await slowFull; // 旧的 1.2s 全量探测返回旧快照
+                const afterStaleFull = q('workbuddy');
+                await new Promise(r => setTimeout(r, 1200)); // 等慢 detect_targets 完成重绘
+                const afterSlowDetect = q('workbuddy');
+                const targetedDuring = window.__targetedVersionProbes.slice();
+                await new Promise(r => setTimeout(r, 1700)); // 等 2.5s 延迟二次定向复核也跑完
+                const finalState = q('workbuddy');
+
+                // 清理测试状态
+                window.__mockInvokeHook = null;
+                cardVerTouchedAt.clear();
+                cardVerExpect.clear();
+                window.__mockVerOverride.workbuddy = { local_version: '5.13.2', latest_version: '5.13.2', update_available: false };
+                await refreshTargetVersions(true);
+                return { before, afterSync, syncMs, afterStaleFull, afterSlowDetect, targetedDuring, finalState };
+            })()""")
+            print("instant version after update:", instVer)
+            ok(instVer["before"]["cur"] == "v5.12.2" and instVer["before"]["nw"] == "有新版本 v5.13.2", f"pre-update state wrong: {instVer}")
+            ok(instVer["afterSync"]["cur"] == "v5.13.2" and instVer["afterSync"]["nw"] is None and not instVer["afterSync"]["hasNew"], f"version must update synchronously on task completion: {instVer}")
+            ok(instVer["afterStaleFull"]["cur"] == "v5.13.2", f"stale pre-update full probe must not overwrite new version: {instVer}")
+            ok(instVer["afterSlowDetect"]["cur"] == "v5.13.2" and instVer["finalState"]["cur"] == "v5.13.2", f"slow detect_targets or delayed confirm reverted version: {instVer}")
+            ok(any(ids == ["workbuddy"] for ids in instVer["targetedDuring"]), f"post-update refresh must use targeted cardIds probe: {instVer['targetedDuring']}")
+            ok(instVer["syncMs"] < 200, f"immediate DOM update took too long: {instVer['syncMs']}ms")
+
             # 截图：已安装卡片当前版本号 + 有新版本徽标
             evj(p, """(function(){
                 targetGroupFilter = 'all'; targetFilter = 'all';
