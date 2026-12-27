@@ -1093,7 +1093,7 @@ async function rollback(tx) {
   setBusy(false);
 }
 
-/* ---------------- 官网跳转（推广 evanone 中转站） ---------------- */
+/* ---------------- 官网跳转（EvanOne 聚合接入点） ---------------- */
 
 function currentSiteUrl() {
   const v = ($("#siteBase") && $("#siteBase").value.trim()) || "https://evanone.com";
@@ -1750,6 +1750,12 @@ async function init() {
   refreshSiteLabel();
   $("#siteBase").addEventListener("input", refreshSiteLabel);
   document.addEventListener("click", (e) => {
+    const ext = e.target.closest("[data-open-external]");
+    if (ext) {
+      e.stopPropagation();
+      openExternalUrl(ext.getAttribute("data-open-external") || "");
+      return;
+    }
     const btn = e.target.closest("[data-open-site]");
     if (!btn) return;
     e.stopPropagation();

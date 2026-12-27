@@ -253,6 +253,9 @@ input, textarea { user-select: text; }
   transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
 .theme-btn:hover { color: var(--text); border-color: var(--line-strong); background: var(--surface-2); }
+.side-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.side-foot-row .theme-btn { align-self: center; flex: none; }
+.github-btn { color: var(--text); font-weight: 600; }
 .ico-sun { display: block; }
 .ico-moon { display: none; }
 [data-theme="dark"] .ico-sun { display: none; }

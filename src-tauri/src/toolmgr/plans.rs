@@ -402,31 +402,43 @@ fn yaml_str(v: &serde_yaml::Value, key: &str) -> Option<String> {
     }
 }
 
+/// winget InstallerType 兼容匹配：msix 任务同时接受 msix / msixbundle / appx。
+fn winget_type_matches(actual: &str, want_type: &str) -> bool {
+    if want_type.eq_ignore_ascii_case("msix") {
+        ["msix", "msixbundle", "appx"].iter().any(|t| actual.eq_ignore_ascii_case(t))
+    } else {
+        actual.eq_ignore_ascii_case(want_type)
+    }
+}
+
 pub fn parse_winget_installer_yaml(yaml_text: &str, want_type: &str) -> Result<(String, Vec<serde_yaml::Value>), String> {
     let doc: serde_yaml::Value = serde_yaml::from_str(yaml_text).map_err(|e| format!("解析安装清单 YAML 失败：{e}"))?;
     let ver = yaml_str(&doc, "PackageVersion").ok_or("安装清单缺少 PackageVersion")?;
+    // winget schema 允许把 InstallerType 放在顶层作为默认，条目内字段可省略（如 OpenAI.ChatGPT 26.1212+）。
+    let default_type = yaml_str(&doc, "InstallerType");
     let list = doc.get("Installers").and_then(|x| x.as_sequence()).ok_or("安装清单缺少 Installers")?;
     let matched: Vec<serde_yaml::Value> = list
         .iter()
-        .filter(|it| yaml_str(it, "InstallerType").map(|t| t.eq_ignore_ascii_case(want_type)).unwrap_or(false))
+        .filter(|it| {
+            let eff = yaml_str(it, "InstallerType").or_else(|| default_type.clone());
+            eff.map(|t| winget_type_matches(&t, want_type)).unwrap_or(false)
+        })
         .cloned()
         .collect();
     Ok((ver, matched))
 }
 
-pub fn winget_installer(pkg_id: &str, want_type: &str) -> Result<WingetInstaller, String> {
-    let dir = winget_dir_for(pkg_id);
-    let ver = winget_latest_version(pkg_id)?;
-    let raw_base = format!("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/{dir}/{ver}/{pkg_id}.installer.yaml");
-    let text = get_text(&raw_base, 25).map_err(|e| format!("下载 {pkg_id} {ver} 安装清单失败：{e}"))?;
-    let (pkg_ver, candidates) = parse_winget_installer_yaml(&text, want_type)?;
-    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    // 优先 user scope，再任意非 machine 明确要求的 scope
+/// 从候选安装包中选择指定架构的安装项：优先 user scope，再退到任意 scope；优先明确架构，再退到 neutral。
+pub fn pick_winget_candidate(
+    candidates: &[serde_yaml::Value],
+    arch: &str,
+    want_type: &str,
+) -> Option<serde_yaml::Value> {
     let pick = |require_user: bool| -> Option<serde_yaml::Value> {
         candidates
             .iter()
             .filter(|it| {
-                let a_ok = yaml_str(it, "Architecture").map(|a| a.eq_ignore_ascii_case(arch) || a == "neutral").unwrap_or(true);
+                let a_ok = yaml_str(it, "Architecture").map(|a| a.eq_ignore_ascii_case(arch) || a.eq_ignore_ascii_case("neutral")).unwrap_or(true);
                 let s_ok = if require_user {
                     yaml_str(it, "Scope").map(|s| s.eq_ignore_ascii_case("user")).unwrap_or(want_type == "msix")
                 } else {
@@ -437,7 +449,18 @@ pub fn winget_installer(pkg_id: &str, want_type: &str) -> Result<WingetInstaller
             .max_by_key(|it| yaml_str(it, "Scope").map(|s| if s.eq_ignore_ascii_case("user") { 2 } else { 1 }).unwrap_or(1))
             .cloned()
     };
-    let chosen = pick(true).or_else(|| pick(false)).ok_or_else(|| format!("安装清单中没有匹配 {arch} 的 {want_type} 安装包"))?;
+    pick(true).or_else(|| pick(false))
+}
+
+pub fn winget_installer(pkg_id: &str, want_type: &str) -> Result<WingetInstaller, String> {
+    let dir = winget_dir_for(pkg_id);
+    let ver = winget_latest_version(pkg_id)?;
+    let raw_base = format!("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/{dir}/{ver}/{pkg_id}.installer.yaml");
+    let text = get_text(&raw_base, 25).map_err(|e| format!("下载 {pkg_id} {ver} 安装清单失败：{e}"))?;
+    let (pkg_ver, candidates) = parse_winget_installer_yaml(&text, want_type)?;
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let chosen = pick_winget_candidate(&candidates, arch, want_type)
+        .ok_or_else(|| format!("安装清单中没有匹配 {arch} 的 {want_type} 安装包"))?;
     let url = yaml_str(&chosen, "InstallerUrl").ok_or("安装清单缺少 InstallerUrl")?;
     let sha256 = yaml_str(&chosen, "InstallerSha256").unwrap_or_default();
     let scope = yaml_str(&chosen, "Scope").unwrap_or_default();

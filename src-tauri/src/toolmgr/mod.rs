@@ -786,6 +786,57 @@ Installers:
     }
 
     #[test]
+    fn winget_yaml_top_level_type_and_msixbundle() {
+        // 复刻 OpenAI.ChatGPT 26.1218+ 结构：InstallerType 只在顶层，条目只有 Architecture / URL / Sha256
+        let y = r#"
+PackageIdentifier: OpenAI.ChatGPT
+PackageVersion: 26.1218.6710.0
+InstallerType: msix
+Installers:
+- Architecture: x64
+  InstallerUrl: https://example.com/ChatGPT-x64.msix
+  InstallerSha256: D98AC5
+- Architecture: arm64
+  InstallerUrl: https://example.com/ChatGPT-arm64.msix
+  InstallerSha256: 4009BD
+"#;
+        let (ver, list) = parse_winget_installer_yaml(y, "msix").unwrap();
+        assert_eq!(ver, "26.1218.6710.0");
+        assert_eq!(list.len(), 2);
+        let chosen = super::plans::pick_winget_candidate(&list, "x64", "msix").expect("x64 msix should be found");
+        assert_eq!(chosen.get("InstallerUrl").and_then(|v| v.as_str()), Some("https://example.com/ChatGPT-x64.msix"));
+        assert!(parse_winget_installer_yaml(y, "inno").unwrap().1.is_empty());
+        assert!(super::plans::pick_winget_candidate(&list, "arm64", "msix").is_some());
+
+        // msixbundle 也视为 msix 兼容包；条目显式声明 exe 时优先于顶层 msix，不误选
+        let y2 = r#"
+PackageIdentifier: Demo.Bundle
+PackageVersion: 2.0.0
+InstallerType: msix
+Installers:
+- Architecture: neutral
+  InstallerType: msixbundle
+  InstallerUrl: https://example.com/Demo.msixbundle
+- Architecture: x64
+  InstallerType: exe
+  InstallerUrl: https://example.com/Demo.exe
+"#;
+        let (_, bundles) = parse_winget_installer_yaml(y2, "msix").unwrap();
+        assert_eq!(bundles.len(), 1);
+        let b = super::plans::pick_winget_candidate(&bundles, "x64", "msix").unwrap();
+        assert_eq!(b.get("InstallerUrl").and_then(|v| v.as_str()), Some("https://example.com/Demo.msixbundle"));
+    }
+
+    #[test]
+    #[ignore]
+    fn live_openai_chatgpt_msix_selection() {
+        let w = super::plans::winget_installer("OpenAI.ChatGPT", "msix").expect("resolve OpenAI.ChatGPT msix");
+        println!("OpenAI.ChatGPT resolved {} scope={} url={}", w.version, w.scope, w.url);
+        assert!(w.url.to_lowercase().contains("x64"));
+        assert!(w.url.ends_with(".msix") || w.url.ends_with(".msixbundle"));
+    }
+
+    #[test]
     fn parse_download_urls_from_html() {
         let ag = r#"{"url":"https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-999/windows-x64/Antigravity-x64.exe"}"#;
         let (v, u) = antigravity_desktop_link(ag).unwrap();
