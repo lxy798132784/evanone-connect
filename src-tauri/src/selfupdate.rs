@@ -74,15 +74,12 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
 /// 从 `<hash>  <filename>` 或 `*<filename>` 格式的 SHA256SUMS.txt 中查找目标文件哈希。
 pub fn sha256_for_asset(sums: &str, asset_name: &str) -> Option<String> {
     for line in sums.lines() {
-        let mut parts = line.split_whitespace();
-        let hash = match parts.next() {
+        let hash = match line.split_whitespace().next() {
             Some(h) => h,
             None => continue,
         };
-        let fname = match parts.next() {
-            Some(f) => f.trim_start_matches('*'),
-            None => continue,
-        };
+        let after_hash = line.get(hash.len()..).unwrap_or("").trim();
+        let fname = after_hash.trim_start_matches('*');
         if fname == asset_name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
             return Some(hash.to_ascii_lowercase());
         }
@@ -371,9 +368,11 @@ mod tests {
         let h1 = "a".repeat(64);
         let h2 = "B".repeat(64);
         let sums = format!("{h1} *Evanone.Connect_0.9.0_x64-setup.exe\n{h2}  other.exe\n");
-        assert_eq!(sha256_for_asset(&sums, "Evanone.Connect_0.9.0_x64-setup.exe"), Some(h1));
+        assert_eq!(sha256_for_asset(&sums, "Evanone.Connect_0.9.0_x64-setup.exe"), Some(h1.clone()));
         assert_eq!(sha256_for_asset(&sums, "missing.exe"), None);
         assert_eq!(sha256_for_asset("badhash file.exe", "file.exe"), None);
+        let space_sums = format!("{h1}  My App_1.0.0_x64-setup.exe\n");
+        assert_eq!(sha256_for_asset(&space_sums, "My App_1.0.0_x64-setup.exe"), Some(h1.clone()));
     }
 
     #[test]

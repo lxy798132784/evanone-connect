@@ -36,7 +36,9 @@ jobs:
         run: |
           $setup = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
           $hash = (Get-FileHash -Algorithm SHA256 -Path $setup.FullName).Hash.ToLower()
-          $line = "$hash  $($setup.Name)"
+          $tagName = $env:TAG
+          $assetName = "Evanone.Connect_" + $tagName.TrimStart('v') + "_x64-setup.exe"
+          $line = "$hash  $assetName"
           [System.IO.File]::WriteAllText("SHA256SUMS.txt", $line, [System.Text.UTF8Encoding]::new($false))
           gh release upload $env:TAG "SHA256SUMS.txt" --clobber --repo "${{ github.repository }}"
 
