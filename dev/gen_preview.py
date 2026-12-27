@@ -544,7 +544,42 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     window.__pickedDirs.push(args.defaultDir);
     return window.__mockPickedPath !== undefined ? window.__mockPickedPath : "D:\\CustomTools\\PickedApp";
   }
-  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect" };
+  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect", version: window.__mockAppVersion || __APP_VERSION__ };
+  if (cmd === "check_app_update") {
+    const cfg = window.__mockAppUpdate || {};
+    if (cfg.failCheck) throw new Error(typeof cfg.failCheck === "string" ? cfg.failCheck : "模拟网络失败：无法连接 GitHub Releases");
+    const cur = window.__mockAppVersion || __APP_VERSION__;
+    const latest = cfg.latest_version || cur;
+    const hasNew = cfg.update_available !== undefined ? !!cfg.update_available : latest !== cur;
+    return {
+      current_version: cur,
+      latest_version: latest,
+      update_available: hasNew,
+      tag: "v" + latest,
+      download_url: "https://github.com/lxy798132784/evanone-connect/releases/download/v" + latest + "/Evanone.Connect_" + latest + "_x64-setup.exe",
+      release_page_url: "https://github.com/lxy798132784/evanone-connect/releases/tag/v" + latest,
+      release_notes: cfg.release_notes !== undefined ? cfg.release_notes : "- 示例更新条目：修复了某工具安装渠道解析问题\n- 优化了左下角版本号与更新体验"
+    };
+  }
+  if (cmd === "start_app_update") {
+    const cfg = window.__mockAppUpdate || {};
+    window.__appUpdateStarted = (window.__appUpdateStarted || 0) + 1;
+    window.__appUpdateMockPhase = 0;
+    window.__appUpdateMockErr = cfg.installError ? (typeof cfg.installError === "string" ? cfg.installError : "模拟下载失败：连接中断") : "";
+    return null;
+  }
+  if (cmd === "get_app_update_progress") {
+    const cfg = window.__mockAppUpdate || {};
+    if (window.__appUpdateMockErr) {
+      window.__appUpdateMockPhase = (window.__appUpdateMockPhase || 0) + 1;
+      if (window.__appUpdateMockPhase < 2) return { status: "running", percent: 20, stage: "正在下载安装包…", message: "" };
+      return { status: "error", percent: 0, stage: "自动更新失败", message: window.__appUpdateMockErr };
+    }
+    window.__appUpdateMockPhase = (window.__appUpdateMockPhase || 0) + 1;
+    const ph = window.__appUpdateMockPhase;
+    if (ph < 3) return { status: "running", percent: ph * 25, stage: "正在下载安装包（模拟）", message: "" };
+    return { status: "installing", percent: 100, stage: "安装即将开始，软件会自动关闭并重启…", message: "" };
+  }
   if (cmd === "detect_targets") return JSON.parse(JSON.stringify(MOCK_TARGETS));
   if (cmd === "site_login") return { ok: true, access_token: "tok", notice: null,
     user: { id: 7, username: "lxy798132784", display_name: "lxy", quota: 12345000, used_quota: 2500000, balance: 24.69, group: "default" },
@@ -645,6 +680,7 @@ def build(name: str, auto: str) -> None:
         .replace("__PRESETS__", json.dumps(load_presets(), ensure_ascii=False))
         .replace("__EDITION_SPECS__", json.dumps(EDITION_SPECS, ensure_ascii=False))
         .replace("__AUTO__", json.dumps(auto))
+        .replace("__APP_VERSION__", json.dumps(json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["version"]))
     )
     html = html.replace('<script src="app.js"></script>', mock + "\n<script>\n" + js + "\n</script>")
     (OUT / name).write_text(html, encoding="utf-8")

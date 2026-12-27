@@ -3,6 +3,7 @@ mod fsutil;
 mod model;
 mod net;
 mod presets;
+mod selfupdate;
 mod toolmgr;
 #[cfg(test)]
 mod tests;
@@ -121,6 +122,7 @@ fn app_info(state: tauri::State<AppState>) -> serde_json::Value {
     serde_json::json!({
         "home": state.home.display().to_string(),
         "data_dir": state.data_dir.display().to_string(),
+        "version": env!("CARGO_PKG_VERSION"),
     })
 }
 
@@ -518,8 +520,11 @@ pub fn run() {
             toolmgr::uninstall_tool_app,
             toolmgr::open_target_location,
             toolmgr::launch::launch_target_app,
-            toolmgr::launch::restart_target_app,
-            presets::list_provider_presets
+            toolmgr::launch::            restart_target_app,
+            presets::list_provider_presets,
+            selfupdate::check_app_update,
+            selfupdate::start_app_update,
+            selfupdate::get_app_update_progress
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

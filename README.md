@@ -5,7 +5,7 @@
   <p>覆盖 CLI、桌面客户端与编辑器插件的全生命周期管理，并提供精准、可回滚的 API Key、接口地址与模型配置。</p>
   <p><a href="README.en.md">English</a> · <a href="#快速开始">快速开始</a> · <a href="docs/SUPPORTED-TOOLS.md">支持的工具</a> · <a href="docs/GUIDE.zh-CN.md">详细指南</a></p>
   <p>
-    <img src="https://img.shields.io/badge/版本-0.8.9-blue" alt="版本 0.8.9" />
+    <img src="https://img.shields.io/badge/版本-0.9.0-blue" alt="版本 0.9.0" />
     <img src="https://img.shields.io/badge/平台-Windows%20x64-0078D6" alt="Windows x64" />
     <img src="https://img.shields.io/badge/技术栈-Tauri%202%20%7C%20Rust%20%7C%20原生%20JS-dea584" alt="Tauri 2 + Rust + 原生 JS" />
     <img src="https://img.shields.io/badge/许可证-MIT-green" alt="MIT 许可证" />
@@ -60,6 +60,7 @@ Evanone Connect 不只是配置编辑器，而是管理每个版本的**完整�
 - **三种凭证来源**：登录 New API / One API 体系站点（Access Token 仅存内存）、手动粘贴 Key 并自定义接口地址、或选用内置 20 套服务商模板。
 - **先预览、有备份、可回滚**：字段级差异展示且 Key 打码，原子写 + SQLite 快照备份 + 事务记录，「导入记录」一键回滚。
 - **每卡可自定义写入规则**：修改目标路径、整文件写入或片段合并、插入 `{{key}}` / `{{base_openai}}` / `{{models_json}}` 等占位符，并实时校验预览。
+- **软件自身一键更新**：左下角显示当前版本号并自动检查新版本，更新弹窗内展示完整更新内容，由你选择立即更新或暂不更新；确认后自动下载（带 SHA256 校验）、静默覆盖安装并自动重启。
 - **错误明确可见**：运行失败弹出置顶详情窗，附带原因、建议、相关日志与一键复制，不静默失败。
 
 ## 界面预览
@@ -73,7 +74,7 @@ Evanone Connect 不只是配置编辑器，而是管理每个版本的**完整�
 
 **环境要求**：Windows 10/11 x64。安装包已内嵌 WebView2 引导器，无需额外运行时；只有从源码构建才需要 Rust 1.88+ 与 Node.js/npm。
 
-1. **安装**：从 [GitHub Releases](https://github.com/lxy798132784/evanone-connect/releases/latest) 下载 [Evanone.Connect_0.8.9_x64-setup.exe](https://github.com/lxy798132784/evanone-connect/releases/download/v0.8.9/Evanone.Connect_0.8.9_x64-setup.exe) 并运行，默认按当前用户安装到 `%LOCALAPPDATA%\Evanone Connect\`。*安装包暂未代码签名，首次运行可能出现 SmartScreen 提示。*
+1. **安装**：从 [GitHub Releases](https://github.com/lxy798132784/evanone-connect/releases/latest) 下载 [Evanone.Connect_0.9.0_x64-setup.exe](https://github.com/lxy798132784/evanone-connect/releases/download/v0.9.0/Evanone.Connect_0.9.0_x64-setup.exe) 并运行，默认按当前用户安装到 `%LOCALAPPDATA%\Evanone Connect\`。*安装包暂未代码签名，首次运行可能出现 SmartScreen 提示。*
 2. **填入凭证**：在「连接与 Key」登录站点、手动粘贴 Key，或选择服务商模板；勾选「记住 Key」才会明文落盘，否则仅保存在内存。
 3. **获取模型**：点「获取模型列表」，点击胶囊启用 / 停用模型；未启用的模型不会写入目标客户端。
 4. **选择并导入**：进入「目标应用」，勾选已安装的卡片，点「预览并导入」确认差异后写入；「导入记录」可随时回滚。
@@ -136,6 +137,7 @@ Evanone Connect 不只是配置编辑器，而是管理每个版本的**完整�
 
 - [支持工具与配置路径](docs/SUPPORTED-TOOLS.md) — 44 张卡片完整对照与探测口径
 - [详细使用与实现指南](docs/GUIDE.zh-CN.md) — 连接方式、模型勾选、自定义规则、安装与版本探测细节
+- [更新日志 CHANGELOG.md](CHANGELOG.md) — 各版本更新内容（软件内更新弹窗同步读取）
 - [CONTRIBUTING.md](CONTRIBUTING.md) — 提 Issue 与 PR 的约定
 
 ## 本地开发与构建

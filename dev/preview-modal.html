@@ -264,6 +264,30 @@ input, textarea { user-select: text; }
 .side-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .side-foot-row .theme-btn { align-self: center; flex: none; }
 .github-btn { color: var(--text); font-weight: 600; }
+.app-ver-btn {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.app-ver-btn:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+.app-ver-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
+.app-ver-text { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--text); flex: none; }
+.app-ver-status { margin-left: auto; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-ver-btn.has-update { background: var(--accent-soft); border-color: var(--accent); }
+.app-ver-btn.has-update .app-ver-dot { background: var(--accent); }
+.app-ver-btn.has-update .app-ver-status { color: var(--accent-hover); font-weight: 600; }
+.app-ver-btn.checking { opacity: 0.72; cursor: progress; }
 .ico-sun { display: block; }
 .ico-moon { display: none; }
 [data-theme="dark"] .ico-sun { display: none; }
@@ -777,6 +801,27 @@ input, textarea { user-select: text; }
 .modal-sub { font-size: 12.5px; color: var(--text-muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .modal-body { padding: 16px 24px; overflow-y: auto; flex: 1; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--surface-2); }
+.upd-ver-row { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.upd-ver-card { flex: 1; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); display: flex; flex-direction: column; gap: 3px; }
+.upd-ver-card span { font-size: 11.5px; color: var(--text-muted); }
+.upd-ver-card strong { font-family: var(--mono); font-size: 18px; font-weight: 650; color: var(--text); }
+.upd-ver-card.on { border-color: var(--accent); background: var(--accent-tint); }
+.upd-ver-card.on strong { color: var(--accent-hover); }
+.upd-arrow { color: var(--text-muted); font-size: 18px; flex: none; }
+.upd-notes-label { font-size: 12.5px; font-weight: 650; color: var(--text); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
+.upd-notes-box { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); padding: 8px 14px; max-height: 220px; overflow-y: auto; margin-bottom: 12px; }
+.upd-notes-box ul { margin: 0; padding-left: 18px; }
+.upd-notes-box li { font-size: 12.5px; line-height: 1.7; color: var(--text); margin: 4px 0; }
+.upd-notes-box p { font-size: 12.5px; line-height: 1.7; color: var(--text); margin: 5px 0; }
+.upd-notes-box .upd-sub-h { font-size: 12px; font-weight: 650; color: var(--accent-hover); margin: 8px 0 4px; }
+.upd-code { font-family: var(--mono); font-size: 11.5px; background: var(--surface-2); border-radius: 4px; padding: 0 4px; }
+.upd-safe { font-size: 12px; color: var(--text-muted); line-height: 1.65; margin-bottom: 8px; }
+.upd-links { font-size: 12px; color: var(--text-muted); }
+.upd-prog-wrap { margin-top: 12px; padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--bg); }
+.upd-prog-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text); margin-bottom: 8px; }
+.upd-prog-track { height: 7px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.upd-prog-bar { height: 100%; width: 0; background: var(--gradient); border-radius: 999px; transition: width 0.25s ease; }
+.upd-err { margin-top: 10px; padding: 9px 11px; border-radius: var(--radius-md); background: var(--error-soft); border: 1px solid var(--error-line); color: var(--error); font-size: 12px; line-height: 1.55; word-break: break-all; }
 
 .plan { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; margin-bottom: 12px; background: var(--bg); box-shadow: var(--inset-hi); }
 .plan:last-child { margin-bottom: 0; }
@@ -1575,6 +1620,11 @@ td.a { color: var(--accent-2-text); }
             <span id="themeLabel">深色</span>
           </button>
         </div>
+        <button id="appVersionBtn" class="app-ver-btn" type="button" title="当前软件版本 · 点击检查更新">
+          <span class="app-ver-dot" id="appVerDot"></span>
+          <span class="app-ver-text" id="appVerText">v…</span>
+          <span class="app-ver-status" id="appVerStatus">检查更新</span>
+        </button>
       </div>
     </aside>
 
@@ -2160,7 +2210,42 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     window.__pickedDirs.push(args.defaultDir);
     return window.__mockPickedPath !== undefined ? window.__mockPickedPath : "D:\\CustomTools\\PickedApp";
   }
-  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect" };
+  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect", version: window.__mockAppVersion || "0.9.0" };
+  if (cmd === "check_app_update") {
+    const cfg = window.__mockAppUpdate || {};
+    if (cfg.failCheck) throw new Error(typeof cfg.failCheck === "string" ? cfg.failCheck : "模拟网络失败：无法连接 GitHub Releases");
+    const cur = window.__mockAppVersion || "0.9.0";
+    const latest = cfg.latest_version || cur;
+    const hasNew = cfg.update_available !== undefined ? !!cfg.update_available : latest !== cur;
+    return {
+      current_version: cur,
+      latest_version: latest,
+      update_available: hasNew,
+      tag: "v" + latest,
+      download_url: "https://github.com/lxy798132784/evanone-connect/releases/download/v" + latest + "/Evanone.Connect_" + latest + "_x64-setup.exe",
+      release_page_url: "https://github.com/lxy798132784/evanone-connect/releases/tag/v" + latest,
+      release_notes: cfg.release_notes !== undefined ? cfg.release_notes : "- 示例更新条目：修复了某工具安装渠道解析问题\n- 优化了左下角版本号与更新体验"
+    };
+  }
+  if (cmd === "start_app_update") {
+    const cfg = window.__mockAppUpdate || {};
+    window.__appUpdateStarted = (window.__appUpdateStarted || 0) + 1;
+    window.__appUpdateMockPhase = 0;
+    window.__appUpdateMockErr = cfg.installError ? (typeof cfg.installError === "string" ? cfg.installError : "模拟下载失败：连接中断") : "";
+    return null;
+  }
+  if (cmd === "get_app_update_progress") {
+    const cfg = window.__mockAppUpdate || {};
+    if (window.__appUpdateMockErr) {
+      window.__appUpdateMockPhase = (window.__appUpdateMockPhase || 0) + 1;
+      if (window.__appUpdateMockPhase < 2) return { status: "running", percent: 20, stage: "正在下载安装包…", message: "" };
+      return { status: "error", percent: 0, stage: "自动更新失败", message: window.__appUpdateMockErr };
+    }
+    window.__appUpdateMockPhase = (window.__appUpdateMockPhase || 0) + 1;
+    const ph = window.__appUpdateMockPhase;
+    if (ph < 3) return { status: "running", percent: ph * 25, stage: "正在下载安装包（模拟）", message: "" };
+    return { status: "installing", percent: 100, stage: "安装即将开始，软件会自动关闭并重启…", message: "" };
+  }
   if (cmd === "detect_targets") return JSON.parse(JSON.stringify(MOCK_TARGETS));
   if (cmd === "site_login") return { ok: true, access_token: "tok", notice: null,
     user: { id: 7, username: "lxy798132784", display_name: "lxy", quota: 12345000, used_quota: 2500000, balance: 24.69, group: "default" },
@@ -2290,6 +2375,13 @@ let editorState = null;
 let installModalState = null;
 let installPollTimer = null;
 let toolTasks = [];
+let appCurVer = "";
+let appLatestInfo = null;
+let appUpdateChecking = false;
+let appUpdating = false;
+let appUpdatePollTimer = null;
+let appUpdateModalOpen = false;
+const appPromptedVersions = new Set();
 const launchBusy = new Set();
 const targetVersions = new Map();
 let verProbeLoading = false;
@@ -2925,6 +3017,11 @@ function setBusy(v) {
 /* ---------------- modal ---------------- */
 
 function openModal({ title, sub, body, buttons }) {
+  if (!appUpdating) {
+    appUpdateModalOpen = false;
+    clearInterval(appUpdatePollTimer);
+    appUpdatePollTimer = null;
+  }
   installModalState = null;
   clearInterval(installPollTimer);
   installPollTimer = null;
@@ -2950,6 +3047,15 @@ function openModal({ title, sub, body, buttons }) {
 }
 
 function closeModal() {
+  if (appUpdating) {
+    toast("正在安装软件更新，请稍候…");
+    return;
+  }
+  if (appUpdateModalOpen) {
+    appUpdateModalOpen = false;
+    clearInterval(appUpdatePollTimer);
+    appUpdatePollTimer = null;
+  }
   installModalState = null;
   clearInterval(installPollTimer);
   installPollTimer = null;
@@ -2972,6 +3078,205 @@ function toast(msg) {
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 3600);
+}
+
+/* ---------------- 软件自身版本号与新版本提示更新 ---------------- */
+
+function applyAppVersionBadge(info) {
+  if (info) {
+    appLatestInfo = info;
+    if (info.current_version) appCurVer = String(info.current_version);
+  }
+  const btn = $("#appVersionBtn");
+  if (!btn) return;
+  $("#appVerText").textContent = appCurVer ? `v${appCurVer}` : "v—";
+  if (info && info.update_available) {
+    btn.classList.add("has-update");
+    $("#appVerStatus").textContent = `新版本 v${info.latest_version}`;
+    btn.title = `发现新版本 v${info.latest_version}（当前 v${info.current_version}），点击查看更新内容`;
+  } else {
+    btn.classList.remove("has-update");
+    $("#appVerStatus").textContent = "检查更新";
+    btn.title = appCurVer ? `当前版本 v${appCurVer} · 点击检查更新` : "点击检查更新";
+  }
+}
+
+async function checkAppUpdateNow(manual = false) {
+  if (appUpdateChecking || appUpdating) return;
+  appUpdateChecking = true;
+  const btn = $("#appVersionBtn");
+  if (btn) btn.classList.add("checking");
+  if (!appLatestInfo || !appLatestInfo.update_available) $("#appVerStatus").textContent = "检查中…";
+  try {
+    const info = await invoke("check_app_update");
+    applyAppVersionBadge(info);
+    if (info && info.update_available) {
+      if (manual || !appPromptedVersions.has(info.latest_version)) {
+        appPromptedVersions.add(info.latest_version);
+        openAppUpdateModal(info);
+      }
+    } else if (manual) {
+      toast(`当前已是最新版本 v${(info && info.current_version) || appCurVer}`);
+    }
+  } catch (e) {
+    if (!appLatestInfo || !appLatestInfo.update_available) $("#appVerStatus").textContent = "检查失败";
+    if (manual) {
+      showErrorModal({
+        title: "检查软件更新失败",
+        sub: "Evanone Connect 版本更新检查未完成",
+        context: appCurVer ? `当前版本 v${appCurVer}` : "",
+        message: e,
+        hint: "请检查网络连接与系统代理后重试；也可前往 GitHub Releases 页面手动下载最新安装包覆盖安装。",
+        actions: [{
+          label: "去 GitHub 手动下载",
+          cls: "btn",
+          onClick: () => openExternalUrl("https://github.com/lxy798132784/evanone-connect/releases/latest"),
+        }],
+      });
+    }
+  } finally {
+    appUpdateChecking = false;
+    if (btn) btn.classList.remove("checking");
+  }
+}
+
+function fmtUpdInline(text) {
+  let s = esc(String(text || ""));
+  s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/`([^`]+)`/g, '<code class="upd-code">$1</code>');
+  return s;
+}
+
+function renderReleaseNotesHtml(notes) {
+  const lines = String(notes || "").split(/\r?\n/);
+  let html = "";
+  let inUl = false;
+  const closeUl = () => {
+    if (inUl) {
+      html += "</ul>";
+      inUl = false;
+    }
+  };
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t) continue;
+    if (t.startsWith("### ")) {
+      closeUl();
+      html += `<div class="upd-sub-h">${fmtUpdInline(t.slice(4))}</div>`;
+    } else if (/^[-*•]\s+/.test(t)) {
+      if (!inUl) {
+        html += "<ul>";
+        inUl = true;
+      }
+      html += `<li>${fmtUpdInline(t.replace(/^[-*•]\s+/, ""))}</li>`;
+    } else if (t.startsWith("## ")) {
+      continue;
+    } else {
+      closeUl();
+      html += `<p>${fmtUpdInline(t)}</p>`;
+    }
+  }
+  closeUl();
+  return html || "<p>暂无文字版更新说明，可点击下方链接前往 GitHub 查看。</p>";
+}
+
+function openAppUpdateModal(info) {
+  if (!info || appUpdating) return;
+  appLatestInfo = info;
+  applyAppVersionBadge(info);
+  const notesHtml = renderReleaseNotesHtml(info.release_notes || "");
+  const body = `
+    <div class="upd-ver-row">
+      <div class="upd-ver-card"><span>当前版本</span><strong>v${esc(info.current_version)}</strong></div>
+      <div class="upd-arrow">→</div>
+      <div class="upd-ver-card on"><span>最新版本</span><strong>v${esc(info.latest_version)}</strong></div>
+    </div>
+    <div class="upd-notes-label"><span>本次更新内容</span><span style="font-weight:400;color:var(--text-muted);font-size:11.5px">v${esc(info.latest_version)}</span></div>
+    <div class="upd-notes-box" id="appUpdNotesBox">${notesHtml}</div>
+    <div class="upd-safe">确认后将自动下载官方安装包（附带完整性校验），静默覆盖安装并在完成后自动重启软件。你的 API 配置、账号状态与导入记录都会保留。</div>
+    <div class="upd-links">想手动安装？<button type="button" class="link-btn" id="appUpdGhLink">前往 GitHub Release 页面</button></div>
+    <div class="upd-prog-wrap" id="appUpdProgWrap" hidden>
+      <div class="upd-prog-head"><span id="appUpdStage">正在准备下载…</span><span id="appUpdPct">0%</span></div>
+      <div class="upd-prog-track"><div class="upd-prog-bar" id="appUpdBar"></div></div>
+    </div>
+    <div class="upd-err" id="appUpdErr" hidden></div>
+  `;
+  openModal({
+    title: `发现新版本 v${info.latest_version}`,
+    sub: `Evanone Connect 软件更新 · 当前 v${info.current_version}`,
+    body,
+    buttons: [
+      { label: "暂不更新", cls: "btn", onClick: () => { if (!appUpdating) closeModal(); } },
+      { label: "立即更新", cls: "btn grad", onClick: () => beginSelfUpdate(info) },
+    ],
+  });
+  appUpdateModalOpen = true;
+  $("#appUpdGhLink").addEventListener("click", () => openExternalUrl(info.release_page_url));
+}
+
+async function beginSelfUpdate(info) {
+  if (appUpdating) return;
+  appUpdating = true;
+  appUpdateModalOpen = true;
+  const footBtns = $$("#modalFoot button");
+  const primaryBtn = footBtns[footBtns.length - 1];
+  footBtns.forEach((b) => { b.disabled = true; });
+  if (primaryBtn) primaryBtn.textContent = "正在更新…";
+  $("#appUpdProgWrap").hidden = false;
+  $("#appUpdErr").hidden = true;
+  $("#appUpdStage").textContent = "正在启动更新任务…";
+  $("#appUpdPct").textContent = "0%";
+  $("#appUpdBar").style.width = "0%";
+
+  const fail = (msg) => {
+    appUpdating = false;
+    clearInterval(appUpdatePollTimer);
+    appUpdatePollTimer = null;
+    $("#appUpdStage").textContent = "自动更新未完成（可重试或手动下载）";
+    const errBox = $("#appUpdErr");
+    if (errBox) {
+      errBox.hidden = false;
+      errBox.textContent = cleanErrText(msg);
+    }
+    const fbtns = $$("#modalFoot button");
+    fbtns.forEach((b) => { b.disabled = false; });
+    if (fbtns.length) fbtns[fbtns.length - 1].textContent = "重试更新";
+  };
+
+  try {
+    await invoke("start_app_update");
+  } catch (e) {
+    fail(e);
+    return;
+  }
+
+  clearInterval(appUpdatePollTimer);
+  appUpdatePollTimer = setInterval(async () => {
+    try {
+      const p = await invoke("get_app_update_progress");
+      if (!p || !document.getElementById("appUpdProgWrap")) return;
+      const pct = Math.max(0, Math.min(100, Number(p.percent || 0)));
+      $("#appUpdStage").textContent = p.stage || "正在处理…";
+      $("#appUpdPct").textContent = `${Math.round(pct)}%`;
+      $("#appUpdBar").style.width = `${pct}%`;
+      if (p.status === "error") fail(p.message || "未知错误");
+    } catch (e) {
+      /* 应用退出重启瞬间轮询失败属正常，忽略即可 */
+    }
+  }, 400);
+}
+
+function initAppVersion() {
+  const btn = $("#appVersionBtn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    if (appUpdating) return;
+    if (appLatestInfo && appLatestInfo.update_available) openAppUpdateModal(appLatestInfo);
+    else checkAppUpdateNow(true);
+  });
+  // 启动后延迟后台静默检查，避免与首屏加载争抢；发现新版本自动弹窗
+  setTimeout(() => { checkAppUpdateNow(false); }, 1500);
 }
 
 /* ---------------- 统一运行错误弹窗（独立于 #overlay，可叠加显示） ---------------- */
@@ -3897,6 +4202,10 @@ async function init() {
       chip.textContent = "主目录 " + info.home;
       chip.title = "配置主目录：" + info.home + "\n备份与设置：" + info.data_dir;
     }
+    if (info && info.version) {
+      appCurVer = String(info.version);
+      applyAppVersionBadge(appLatestInfo);
+    }
   } catch (e) {
     /* 仅展示用途 */
   }
@@ -4020,6 +4329,7 @@ async function init() {
 
   refreshHistory();
   startGlobalToolTaskWatch();
+  initAppVersion();
   updateActionState();
   try {
     const v = new URLSearchParams(location.search).get("view");

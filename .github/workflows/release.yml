@@ -28,3 +28,35 @@ jobs:
           releaseName: 'Evanone Connect ${{ github.ref_name }}'
           releaseDraft: false
           prerelease: false
+      - name: Attach SHA256SUMS and changelog notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $setup = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $setup.FullName).Hash.ToLower()
+          $line = "$hash  $($setup.Name)"
+          [System.IO.File]::WriteAllText("SHA256SUMS.txt", $line, [System.Text.UTF8Encoding]::new($false))
+          gh release upload $env:TAG "SHA256SUMS.txt" --clobber --repo "${{ github.repository }}"
+
+          $tag = $env:TAG
+          $ver = $tag.TrimStart('v')
+          $lines = Get-Content -Path "CHANGELOG.md" -Encoding utf8
+          $inSec = $false
+          $notes = New-Object System.Collections.Generic.List[string]
+          foreach ($l in $lines) {
+            if ($l -match '^#{1,2}\s+') {
+              if ($inSec) { break }
+              $head = ($l -replace '^#+\s+', '')
+              $tok = ($head -split '\s+')[0].TrimStart('v')
+              if ($tok -eq $ver) { $inSec = $true }
+              continue
+            }
+            if ($inSec) { $notes.Add($l) }
+          }
+          $body = ($notes -join "`n").Trim()
+          if (-not $body) { $body = "版本 $tag 的更新说明见仓库 CHANGELOG.md。" }
+          $full = "$body`n`nSHA256: $line"
+          [System.IO.File]::WriteAllText("release-notes.md", $full, [System.Text.UTF8Encoding]::new($false))
+          gh release edit $tag --notes-file "release-notes.md" --repo "${{ github.repository }}"

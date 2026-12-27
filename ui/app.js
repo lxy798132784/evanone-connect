@@ -47,6 +47,13 @@ let editorState = null;
 let installModalState = null;
 let installPollTimer = null;
 let toolTasks = [];
+let appCurVer = "";
+let appLatestInfo = null;
+let appUpdateChecking = false;
+let appUpdating = false;
+let appUpdatePollTimer = null;
+let appUpdateModalOpen = false;
+const appPromptedVersions = new Set();
 const launchBusy = new Set();
 const targetVersions = new Map();
 let verProbeLoading = false;
@@ -682,6 +689,11 @@ function setBusy(v) {
 /* ---------------- modal ---------------- */
 
 function openModal({ title, sub, body, buttons }) {
+  if (!appUpdating) {
+    appUpdateModalOpen = false;
+    clearInterval(appUpdatePollTimer);
+    appUpdatePollTimer = null;
+  }
   installModalState = null;
   clearInterval(installPollTimer);
   installPollTimer = null;
@@ -707,6 +719,15 @@ function openModal({ title, sub, body, buttons }) {
 }
 
 function closeModal() {
+  if (appUpdating) {
+    toast("正在安装软件更新，请稍候…");
+    return;
+  }
+  if (appUpdateModalOpen) {
+    appUpdateModalOpen = false;
+    clearInterval(appUpdatePollTimer);
+    appUpdatePollTimer = null;
+  }
   installModalState = null;
   clearInterval(installPollTimer);
   installPollTimer = null;
@@ -729,6 +750,205 @@ function toast(msg) {
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 3600);
+}
+
+/* ---------------- 软件自身版本号与新版本提示更新 ---------------- */
+
+function applyAppVersionBadge(info) {
+  if (info) {
+    appLatestInfo = info;
+    if (info.current_version) appCurVer = String(info.current_version);
+  }
+  const btn = $("#appVersionBtn");
+  if (!btn) return;
+  $("#appVerText").textContent = appCurVer ? `v${appCurVer}` : "v—";
+  if (info && info.update_available) {
+    btn.classList.add("has-update");
+    $("#appVerStatus").textContent = `新版本 v${info.latest_version}`;
+    btn.title = `发现新版本 v${info.latest_version}（当前 v${info.current_version}），点击查看更新内容`;
+  } else {
+    btn.classList.remove("has-update");
+    $("#appVerStatus").textContent = "检查更新";
+    btn.title = appCurVer ? `当前版本 v${appCurVer} · 点击检查更新` : "点击检查更新";
+  }
+}
+
+async function checkAppUpdateNow(manual = false) {
+  if (appUpdateChecking || appUpdating) return;
+  appUpdateChecking = true;
+  const btn = $("#appVersionBtn");
+  if (btn) btn.classList.add("checking");
+  if (!appLatestInfo || !appLatestInfo.update_available) $("#appVerStatus").textContent = "检查中…";
+  try {
+    const info = await invoke("check_app_update");
+    applyAppVersionBadge(info);
+    if (info && info.update_available) {
+      if (manual || !appPromptedVersions.has(info.latest_version)) {
+        appPromptedVersions.add(info.latest_version);
+        openAppUpdateModal(info);
+      }
+    } else if (manual) {
+      toast(`当前已是最新版本 v${(info && info.current_version) || appCurVer}`);
+    }
+  } catch (e) {
+    if (!appLatestInfo || !appLatestInfo.update_available) $("#appVerStatus").textContent = "检查失败";
+    if (manual) {
+      showErrorModal({
+        title: "检查软件更新失败",
+        sub: "Evanone Connect 版本更新检查未完成",
+        context: appCurVer ? `当前版本 v${appCurVer}` : "",
+        message: e,
+        hint: "请检查网络连接与系统代理后重试；也可前往 GitHub Releases 页面手动下载最新安装包覆盖安装。",
+        actions: [{
+          label: "去 GitHub 手动下载",
+          cls: "btn",
+          onClick: () => openExternalUrl("https://github.com/lxy798132784/evanone-connect/releases/latest"),
+        }],
+      });
+    }
+  } finally {
+    appUpdateChecking = false;
+    if (btn) btn.classList.remove("checking");
+  }
+}
+
+function fmtUpdInline(text) {
+  let s = esc(String(text || ""));
+  s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/`([^`]+)`/g, '<code class="upd-code">$1</code>');
+  return s;
+}
+
+function renderReleaseNotesHtml(notes) {
+  const lines = String(notes || "").split(/\r?\n/);
+  let html = "";
+  let inUl = false;
+  const closeUl = () => {
+    if (inUl) {
+      html += "</ul>";
+      inUl = false;
+    }
+  };
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t) continue;
+    if (t.startsWith("### ")) {
+      closeUl();
+      html += `<div class="upd-sub-h">${fmtUpdInline(t.slice(4))}</div>`;
+    } else if (/^[-*•]\s+/.test(t)) {
+      if (!inUl) {
+        html += "<ul>";
+        inUl = true;
+      }
+      html += `<li>${fmtUpdInline(t.replace(/^[-*•]\s+/, ""))}</li>`;
+    } else if (t.startsWith("## ")) {
+      continue;
+    } else {
+      closeUl();
+      html += `<p>${fmtUpdInline(t)}</p>`;
+    }
+  }
+  closeUl();
+  return html || "<p>暂无文字版更新说明，可点击下方链接前往 GitHub 查看。</p>";
+}
+
+function openAppUpdateModal(info) {
+  if (!info || appUpdating) return;
+  appLatestInfo = info;
+  applyAppVersionBadge(info);
+  const notesHtml = renderReleaseNotesHtml(info.release_notes || "");
+  const body = `
+    <div class="upd-ver-row">
+      <div class="upd-ver-card"><span>当前版本</span><strong>v${esc(info.current_version)}</strong></div>
+      <div class="upd-arrow">→</div>
+      <div class="upd-ver-card on"><span>最新版本</span><strong>v${esc(info.latest_version)}</strong></div>
+    </div>
+    <div class="upd-notes-label"><span>本次更新内容</span><span style="font-weight:400;color:var(--text-muted);font-size:11.5px">v${esc(info.latest_version)}</span></div>
+    <div class="upd-notes-box" id="appUpdNotesBox">${notesHtml}</div>
+    <div class="upd-safe">确认后将自动下载官方安装包（附带完整性校验），静默覆盖安装并在完成后自动重启软件。你的 API 配置、账号状态与导入记录都会保留。</div>
+    <div class="upd-links">想手动安装？<button type="button" class="link-btn" id="appUpdGhLink">前往 GitHub Release 页面</button></div>
+    <div class="upd-prog-wrap" id="appUpdProgWrap" hidden>
+      <div class="upd-prog-head"><span id="appUpdStage">正在准备下载…</span><span id="appUpdPct">0%</span></div>
+      <div class="upd-prog-track"><div class="upd-prog-bar" id="appUpdBar"></div></div>
+    </div>
+    <div class="upd-err" id="appUpdErr" hidden></div>
+  `;
+  openModal({
+    title: `发现新版本 v${info.latest_version}`,
+    sub: `Evanone Connect 软件更新 · 当前 v${info.current_version}`,
+    body,
+    buttons: [
+      { label: "暂不更新", cls: "btn", onClick: () => { if (!appUpdating) closeModal(); } },
+      { label: "立即更新", cls: "btn grad", onClick: () => beginSelfUpdate(info) },
+    ],
+  });
+  appUpdateModalOpen = true;
+  $("#appUpdGhLink").addEventListener("click", () => openExternalUrl(info.release_page_url));
+}
+
+async function beginSelfUpdate(info) {
+  if (appUpdating) return;
+  appUpdating = true;
+  appUpdateModalOpen = true;
+  const footBtns = $$("#modalFoot button");
+  const primaryBtn = footBtns[footBtns.length - 1];
+  footBtns.forEach((b) => { b.disabled = true; });
+  if (primaryBtn) primaryBtn.textContent = "正在更新…";
+  $("#appUpdProgWrap").hidden = false;
+  $("#appUpdErr").hidden = true;
+  $("#appUpdStage").textContent = "正在启动更新任务…";
+  $("#appUpdPct").textContent = "0%";
+  $("#appUpdBar").style.width = "0%";
+
+  const fail = (msg) => {
+    appUpdating = false;
+    clearInterval(appUpdatePollTimer);
+    appUpdatePollTimer = null;
+    $("#appUpdStage").textContent = "自动更新未完成（可重试或手动下载）";
+    const errBox = $("#appUpdErr");
+    if (errBox) {
+      errBox.hidden = false;
+      errBox.textContent = cleanErrText(msg);
+    }
+    const fbtns = $$("#modalFoot button");
+    fbtns.forEach((b) => { b.disabled = false; });
+    if (fbtns.length) fbtns[fbtns.length - 1].textContent = "重试更新";
+  };
+
+  try {
+    await invoke("start_app_update");
+  } catch (e) {
+    fail(e);
+    return;
+  }
+
+  clearInterval(appUpdatePollTimer);
+  appUpdatePollTimer = setInterval(async () => {
+    try {
+      const p = await invoke("get_app_update_progress");
+      if (!p || !document.getElementById("appUpdProgWrap")) return;
+      const pct = Math.max(0, Math.min(100, Number(p.percent || 0)));
+      $("#appUpdStage").textContent = p.stage || "正在处理…";
+      $("#appUpdPct").textContent = `${Math.round(pct)}%`;
+      $("#appUpdBar").style.width = `${pct}%`;
+      if (p.status === "error") fail(p.message || "未知错误");
+    } catch (e) {
+      /* 应用退出重启瞬间轮询失败属正常，忽略即可 */
+    }
+  }, 400);
+}
+
+function initAppVersion() {
+  const btn = $("#appVersionBtn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    if (appUpdating) return;
+    if (appLatestInfo && appLatestInfo.update_available) openAppUpdateModal(appLatestInfo);
+    else checkAppUpdateNow(true);
+  });
+  // 启动后延迟后台静默检查，避免与首屏加载争抢；发现新版本自动弹窗
+  setTimeout(() => { checkAppUpdateNow(false); }, 1500);
 }
 
 /* ---------------- 统一运行错误弹窗（独立于 #overlay，可叠加显示） ---------------- */
@@ -1654,6 +1874,10 @@ async function init() {
       chip.textContent = "主目录 " + info.home;
       chip.title = "配置主目录：" + info.home + "\n备份与设置：" + info.data_dir;
     }
+    if (info && info.version) {
+      appCurVer = String(info.version);
+      applyAppVersionBadge(appLatestInfo);
+    }
   } catch (e) {
     /* 仅展示用途 */
   }
@@ -1777,6 +2001,7 @@ async function init() {
 
   refreshHistory();
   startGlobalToolTaskWatch();
+  initAppVersion();
   updateActionState();
   try {
     const v = new URLSearchParams(location.search).get("view");
