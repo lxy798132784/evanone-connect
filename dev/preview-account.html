@@ -2210,11 +2210,11 @@ window.__TAURI__ = { core: { invoke: async (cmd, args) => {
     window.__pickedDirs.push(args.defaultDir);
     return window.__mockPickedPath !== undefined ? window.__mockPickedPath : "D:\\CustomTools\\PickedApp";
   }
-  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect", version: window.__mockAppVersion || "0.9.0" };
+  if (cmd === "app_info") return { home: "C:\\Users\\19635", data_dir: "C:\\Users\\19635\\AppData\\Roaming\\com.evanone.connect", version: window.__mockAppVersion || "0.9.1" };
   if (cmd === "check_app_update") {
     const cfg = window.__mockAppUpdate || {};
     if (cfg.failCheck) throw new Error(typeof cfg.failCheck === "string" ? cfg.failCheck : "模拟网络失败：无法连接 GitHub Releases");
-    const cur = window.__mockAppVersion || "0.9.0";
+    const cur = window.__mockAppVersion || "0.9.1";
     const latest = cfg.latest_version || cur;
     const hasNew = cfg.update_available !== undefined ? !!cfg.update_available : latest !== cur;
     return {
