@@ -1058,6 +1058,22 @@ Installers:
     }
 
     #[test]
+    fn ps_script_arg_keeps_named_switches_unquoted() {
+        assert_eq!(super::runtime::ps_script_arg("-Binary"), "-Binary");
+        assert_eq!(super::runtime::ps_script_arg("-NonInteractive"), "-NonInteractive");
+        assert_eq!(super::runtime::ps_script_arg("C:\\My Dir\\a.ps1"), "'C:\\My Dir\\a.ps1'");
+        assert_eq!(super::runtime::ps_script_arg("-1"), "'-1'");
+    }
+
+    #[test]
+    fn msix_install_script_uses_path_with_wildcard_escape() {
+        let s = plans::msix_install_script(r"C:\Users\a[1]\ChatGPT-x64.msix");
+        assert!(s.contains("Add-AppxPackage -Path 'C:\\Users\\a`[1`]\\ChatGPT-x64.msix'"), "{s}");
+        assert!(!s.contains("-LiteralPath"), "{s}");
+        assert!(s.contains("-ForceApplicationShutdown"), "{s}");
+    }
+
+    #[test]
     fn npm_shim_entry_parser_works() {
         let shim = r#"@IF EXIST "%~dp0\node.exe" ( "%~dp0\node.exe" "%~dp0\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js" %* )"#;
         assert_eq!(extract_npm_entry_from_shim(shim).as_deref(), Some("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"));

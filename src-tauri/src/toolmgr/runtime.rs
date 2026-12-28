@@ -789,6 +789,20 @@ pub fn write_temp_script(dir: &Path, name: &str, content: &str) -> Result<PathBu
     Ok(path)
 }
 
+/// 构造传给 PowerShell 脚本的单个参数。
+/// 命名开关/参数（如 -Binary、-NonInteractive）必须保持不带引号，
+/// 否则 PowerShell 会把它当成位置参数字符串，导致官方 install.ps1 参数绑定失败。
+pub fn ps_script_arg(s: &str) -> String {
+    let name = s.trim_start_matches('-');
+    if s.starts_with('-')
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return s.to_string();
+    }
+    ps_quote_single(s)
+}
+
 pub fn run_ps_file(
     script: &Path,
     extra_args: &[String],
@@ -796,7 +810,7 @@ pub fn run_ps_file(
     timeout: Duration,
     on_line: &dyn Fn(&str),
 ) -> Result<(i32, String), String> {
-    let quoted_args: Vec<String> = extra_args.iter().map(|a| ps_quote_single(a)).collect();
+    let quoted_args: Vec<String> = extra_args.iter().map(|a| ps_script_arg(a)).collect();
     let inner = if quoted_args.is_empty() {
         format!("& {}", ps_quote_single(&script.to_string_lossy()))
     } else {

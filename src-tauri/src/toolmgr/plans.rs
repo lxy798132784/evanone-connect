@@ -1701,12 +1701,24 @@ pub(super) fn exec_inno(installer: &Path, dir: &Path, ctx: &ExecCtx) -> Result<(
     Ok(())
 }
 
+pub(super) fn msix_install_script(path: &str) -> String {
+    // Add-AppxPackage 只提供 -Path，没有 -LiteralPath；-Path 按通配符解析，
+    // 因此先转义通配符元字符，避免路径含 [ ] * ? 时找不到包。
+    let escaped = path
+        .replace('`', "``")
+        .replace('[', "`[")
+        .replace(']', "`]")
+        .replace('*', "`*")
+        .replace('?', "`?");
+    format!(
+        "$ErrorActionPreference = 'Continue'; try {{ Add-AppxPackage -Path {} -ForceApplicationShutdown -ErrorAction Stop; Write-Output 'EVANONE_MSIX_OK'; exit 0 }} catch {{ Write-Output ('EVANONE_MSIX_ERR: ' + $_.Exception.Message); if ($_.Exception.Message -match '0x80073D06|0x80073D17') {{ Write-Output 'EVANONE_MSIX_ALREADY'; exit 0 }} else {{ exit 1 }} }}",
+        ps_quote_single(&escaped)
+    )
+}
+
 fn exec_msix(installer: &Path, ctx: &ExecCtx) -> Result<(), String> {
     let path = installer.to_string_lossy().to_string();
-    let script = format!(
-        "$ErrorActionPreference = 'Continue'; try {{ Add-AppxPackage -LiteralPath {} -ForceApplicationShutdown -ErrorAction Stop; Write-Output 'EVANONE_MSIX_OK'; exit 0 }} catch {{ Write-Output ('EVANONE_MSIX_ERR: ' + $_.Exception.Message); if ($_.Exception.Message -match '0x80073D06|0x80073D17') {{ Write-Output 'EVANONE_MSIX_ALREADY'; exit 0 }} else {{ exit 1 }} }}",
-        ps_quote_single(&path)
-    );
+    let script = msix_install_script(&path);
     let tmp_ps1 = write_temp_script(ctx.tmp_dir, "install-msix.ps1", &script)?;
     (ctx.log)("正在通过 Add-AppxPackage 静默安装/更新 MSIX…");
     let (code, out) = run_ps_file(&tmp_ps1, &[], &[], Duration::from_secs(600), ctx.log)?;
